@@ -108,11 +108,17 @@ pub fn file() -> PathBuf {
 
 impl Store {
     pub fn open() -> Result<Store, String> {
-        let file = file();
+        Store::open_at(&file())
+    }
+
+    pub fn open_at(file: &std::path::Path) -> Result<Store, String> {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
         }
-        Store::with(Connection::open(&file).map_err(failed)?)
+        let conn = Connection::open(file).map_err(failed)?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+        let _ = conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+        Store::with(conn)
     }
 
     #[cfg(test)]
@@ -122,7 +128,12 @@ impl Store {
 
     fn with(conn: Connection) -> Result<Store, String> {
         conn.execute_batch("PRAGMA foreign_keys = ON;").map_err(failed)?;
-        conn.execute_batch(SCHEMA).map_err(failed)?;
+        let tables: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('dictionaries', 'terms', 'meta', 'tags')", [], |r| r.get(0))
+            .map_err(failed)?;
+        if tables < 4 {
+            conn.execute_batch(SCHEMA).map_err(failed)?;
+        }
         Ok(Store { conn })
     }
 
@@ -346,5 +357,26 @@ mod tests {
         assert_eq!(store.find("かな").unwrap().len(), 3);
         assert_eq!(store.find("仮名").unwrap().len(), 1);
         assert_eq!(store.find("カナ").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn lookups_proceed_during_an_open_import_transaction() {
+        let dir = std::env::temp_dir().join(format!("vntext-store-wal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("dict.sqlite");
+        let mut writer = Store::open_at(&path).unwrap();
+        put(&mut writer, "base", &[term("猫", "ねこ")]);
+        writer
+            .replace("importing", "1", |filler| {
+                filler.term(&term("犬", "いぬ"), 0)?;
+                // Another connection opens and queries while this write transaction is held open.
+                let reader = Store::open_at(&path).unwrap();
+                assert_eq!(reader.find("猫").unwrap().len(), 1);
+                Ok(())
+            })
+            .unwrap();
+        let reader = Store::open_at(&path).unwrap();
+        assert_eq!(reader.find("犬").unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

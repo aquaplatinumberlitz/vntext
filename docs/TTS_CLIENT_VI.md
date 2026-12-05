@@ -1,21 +1,20 @@
 # Client TTS vntext
 
-**Cài từ đầu: [Quickstart chung](https://github.com/aquaplatinumberlitz/aivoice2-anki/blob/main/docs/QUICKSTART_VI.md).**
-Bộ cài Anki đã kèm backend mới; vntext chỉ gọi cùng URL. Nếu chưa build
-client, xem [INSTALL_VI](INSTALL_VI.md). Trang này giải thích cấu hình và
-hành vi TTS khi đã có backend, không yêu cầu build lại engine.
+Trang này giải thích cách nối `vntext` với dịch vụ A.I.VOICE2 đã cài và các
+giới hạn vận hành phía client. Cài mới trọn bộ backend + Anki + vntext: xem
+[Quickstart chung](https://github.com/aquaplatinumberlitz/aivoice2-anki/blob/main/docs/QUICKSTART_VI.md)
+*(repo private)*. Cài riêng `vntext`: xem [INSTALL_VI](INSTALL_VI.md).
 
 ## Nối backend đã có
 
-1. Mở vntext/game theo [hướng dẫn sử dụng](USER_GUIDE_VI.md), vào dải → Giọng đọc → Kết nối nâng cao.
-2. Nhập URL đúng bản cài, bấm **Làm mới giọng** để áp dụng và lưu; chọn giọng.
-3. **Nghe thử**, rồi nghe câu Nhật/đoạn chọn từ dải. Mặc định tự đọc tắt.
-4. Anki và vntext phải cùng URL/instance nếu muốn dùng chung runtime.
+1. Mở game và `vntext` theo [USER_GUIDE_VI](USER_GUIDE_VI.md), bấm loa trên dải nổi (hoặc bánh răng → **Giọng đọc**).
+2. Nếu dịch vụ được bật bằng bộ cài mới, `vntext` tự đọc địa chỉ từ `~/.config/aivoice2-local/active.json`. Nếu cần trỏ tay (bản cài cũ hoặc cổng riêng), mở **Kết nối nâng cao**, nhập URL rồi bấm **Làm mới giọng**.
+3. Chọn giọng → **Nghe thử**, sau đó nghe câu Nhật hoặc đoạn bôi chọn trên dải. Mặc định tự đọc tắt để tránh đè lồng tiếng của game.
+4. Anki và `vntext` dùng chung một dịch vụ backend; không tạo thêm service riêng cho `vntext`.
 
-Cấu hình `${XDG_CONFIG_HOME:-$HOME/.config}/vntext/tts.json` giữ endpoint và
-lựa chọn theo game. Không thay cả config bằng ví dụ rỗng làm mất lựa chọn.
-Client thương lượng capabilities; backend WAV cũ vẫn hoạt động. Lock repo
-là phiên bản QA tham chiếu, không ép backend tự update khi mở vntext.
+Cấu hình lưu tại `${XDG_CONFIG_HOME:-$HOME/.config}/vntext/tts.json` (endpoint
+đã lưu và thiết lập giọng/âm lượng/tự đọc/prepare theo từng game). Client tự
+thương lượng capabilities trên `/healthz` và lùi về WAV nếu gặp backend cũ.
 
 ## Hành vi và giới hạn
 

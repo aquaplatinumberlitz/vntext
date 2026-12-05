@@ -44,15 +44,20 @@ struct Script {
 pub struct Game {
     scripts: HashMap<String, Script>,
     blocks: Vec<text::Block>,
-    /// the object as last read, and what it meant
-    last: Mutex<(Vec<u8>, Option<usize>)>,
+    /// each `ScriptParser` object as last read, and what it meant
+    last: Mutex<HashMap<u64, (Vec<u8>, Option<usize>)>>,
 }
 
 /// The game's script pack: `scripts.idx` and `scripts.bin` under
 /// `<name>_Data/StreamingAssets` next to the executable.
 fn pack(p: &Proc) -> Option<(PathBuf, PathBuf)> {
-    for dir in p.game_dirs() {
-        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+    pack_in(p.game_dirs())
+}
+
+fn pack_in(dirs: impl IntoIterator<Item = PathBuf>) -> Option<(PathBuf, PathBuf)> {
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
             let assets = entry.path().join("StreamingAssets");
             let (idx, bin) = (assets.join("scripts.idx"), assets.join("scripts.bin"));
             if entry.file_name().to_string_lossy().ends_with("_Data") && idx.is_file() && bin.is_file() {
@@ -83,7 +88,7 @@ impl Game {
     fn find(p: &Proc) -> Option<Game> {
         let (idx, bin) = pack(p)?;
         let (index, bin) = (text::index(&std::fs::read(idx).ok()?)?, std::fs::read(bin).ok()?);
-        let mut game = Game { scripts: HashMap::new(), blocks: Vec::new(), last: Mutex::new((Vec::new(), None)) };
+        let mut game = Game { scripts: HashMap::new(), blocks: Vec::new(), last: Mutex::new(HashMap::new()) };
         for entry in index {
             // each file is one string, packed and encrypted
             let Some(stored) = bin.get(entry.at..entry.at + entry.size).and_then(text::decrypt) else { continue };
@@ -189,12 +194,32 @@ impl Engine for Game {
     /// strings are only followed again when something in the object changed.
     fn read(&self, p: &Proc, addr: u64) -> Option<usize> {
         let mut object = vec![0u8; (BEFORE + AFTER) as usize];
-        let n = p.read(addr - BEFORE, &mut object);
+        let n = p.read(addr.saturating_sub(BEFORE), &mut object);
         object.truncate(n & !7);
         let mut last = self.last.lock().unwrap();
-        if last.0 != object {
-            *last = (object.clone(), self.shown(p, &object));
+        if last.get(&addr).is_some_and(|(prev, _)| prev == &object) {
+            return last[&addr].1;
         }
-        last.1
+        let shown = self.shown(p, &object);
+        last.insert(addr, (object, shown));
+        shown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_earlier_directory_does_not_abort_pack_search() {
+        let root = std::env::temp_dir().join(format!("vntext-ark-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let assets = root.join("real/Game_Data/StreamingAssets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let (idx, bin) = (assets.join("scripts.idx"), assets.join("scripts.bin"));
+        std::fs::write(&idx, b"x").unwrap();
+        std::fs::write(&bin, b"y").unwrap();
+        assert_eq!(pack_in([root.join("missing"), root.join("real")]), Some((idx, bin)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

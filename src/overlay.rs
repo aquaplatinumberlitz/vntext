@@ -22,7 +22,7 @@ use crate::dict::lookup::{self, Source, Trouble};
 use crate::dict::store::{Info, Store};
 use crate::screen::{self, Region, Screen, WindowId};
 use crate::translate::{self, Service};
-use crate::{mem, ocr, tts, web, yomitan};
+use crate::{meiki, ocr, tts, web, yomitan};
 
 const TICK: Duration = Duration::from_millis(100);
 /// Between the game's window and what floats by it.
@@ -203,16 +203,25 @@ window.vntext, window.vntext-pick, window.vntext-ask { background: none; }
 .vntext-ask .box flowboxchild { padding: 0; }
 ";
 
+struct Session {
+    events: Receiver<String>,
+    hub: web::Hub,
+    pid: u32,
+    pictures: Arc<ocr::Control>,
+    settings: ocr::Settings,
+    reading: bool,
+    speech: tts::Control,
+}
+
 /// Starts the overlay for the game `pid`. It shows the messages and notices
 /// sent to the page from now on. With `reading` it has the text box read
 /// from pictures at once, asking where the box is if it was never told.
 /// Without the overlay, a reading that is `seen` nowhere else ends: started
 /// from the launcher, it would go on with nothing on screen to tell of it.
 pub fn start(hub: web::Hub, pid: u32, pictures: Arc<ocr::Control>, settings: ocr::Settings, reading: bool, seen: bool) {
-    let events = hub.subscribe();
-    let speech = tts::start(&hub, pid);
+    let session = Session { events: hub.subscribe(), speech: tts::start(&hub, pid), hub, pid, pictures, settings, reading };
     thread::spawn(move || {
-        if let Err(e) = run(events, hub, pid, pictures, settings, reading, speech) {
+        if let Err(e) = run(session) {
             if seen {
                 eprintln!("\x1b[33mno overlay: {e}\x1b[0m");
             } else {
@@ -362,12 +371,19 @@ fn intro_read(looks: &Value) -> bool {
     looks[INTRO_KEY] == true
 }
 
+fn look_in(looks: &Value, game: &str) -> Look {
+    looks
+        .get(game)
+        .or_else(|| game.split_once('/').and_then(|(base, _)| looks.get(base)))
+        .map(Look::from_json)
+        .unwrap_or_default()
+}
+
 fn save_intro_read() {
     let mut looks = saved_looks();
     looks[INTRO_KEY] = json!(true);
     let file = looks_file();
-    let _ = std::fs::create_dir_all(file.parent().unwrap());
-    if let Err(e) = std::fs::write(&file, format!("{looks:#}\n")) {
+    if let Err(e) = ocr::write_atomic(&file, format!("{looks:#}\n").as_bytes(), false) {
         eprintln!("cannot save the overlay's look to {}: {e}", file.display());
     }
 }
@@ -376,22 +392,21 @@ fn save_look(game: &str, look: &Look) {
     let mut looks = saved_looks();
     looks[game] = look.to_json();
     let file = looks_file();
-    let _ = std::fs::create_dir_all(file.parent().unwrap());
-    if let Err(e) = std::fs::write(&file, format!("{looks:#}\n")) {
+    if let Err(e) = ocr::write_atomic(&file, format!("{looks:#}\n").as_bytes(), false) {
         eprintln!("cannot save the overlay's look to {}: {e}", file.display());
     }
 }
 
 struct Message {
     seq: u64,
-    /// its place in the game's script, when it comes from a profile
-    index: Option<usize>,
     name: Option<String>,
     lines: Vec<String>,
     translation: Option<String>,
     pending: bool,
-    /// read from a picture of the text box, not taken from the game's script
+    /// read from a picture of the text box, not taken from a text stream
     pictured: bool,
+    /// backed by a live `translator_worker` that can re-run this passage
+    retranslatable: bool,
     /// translated by Google Translate
     google: bool,
 }
@@ -428,8 +443,8 @@ impl Shown {
                 let lines = event["lines"].as_array().into_iter().flatten().filter_map(text).collect();
                 let pending = event["translating"] == true;
                 let pictured = event["source"] == "ocr";
-                let index = event["index"].as_u64().map(|index| index as usize);
-                self.messages.push(Message { seq, index, name: text(&event["name"]), lines, translation: None, pending, pictured, google: false });
+                let retranslatable = event["retranslatable"].as_bool().unwrap_or(!pictured);
+                self.messages.push(Message { seq, name: text(&event["name"]), lines, translation: None, pending, pictured, retranslatable, google: false });
                 if self.messages.len() > KEPT {
                     self.messages.remove(0);
                     self.at = self.at.saturating_sub(1);
@@ -512,18 +527,18 @@ impl Shown {
         self.at = self.messages.len().saturating_sub(1);
     }
 
-    /// Has the message shown translated anew, if it is one of the script's
-    /// and has a translation; gives its number and place in the script.
-    fn retranslate(&mut self) -> Option<(u64, usize)> {
-        let message = self.messages.get_mut(self.at).filter(|m| !m.pending && m.translation.is_some())?;
-        let index = message.index?;
+    /// Has the message shown translated anew, when a translation worker is
+    /// behind it and it already has a translation; gives its number and text.
+    fn retranslate(&mut self) -> Option<(u64, translate::Line)> {
+        let message = self.messages.get_mut(self.at).filter(|m| m.retranslatable && !m.pending && m.translation.is_some())?;
+        let line = translate::Line { speaker: message.name.clone(), text: message.lines.join("\n") };
         (message.translation, message.pending) = (None, true);
-        Some((message.seq, index))
+        Some((message.seq, line))
     }
 
     /// Whether the message shown can be translated anew.
     fn retranslatable(&self) -> bool {
-        self.messages.get(self.at).is_some_and(|m| m.index.is_some() && !m.pending && m.translation.is_some())
+        self.messages.get(self.at).is_some_and(|m| m.retranslatable && !m.pending && m.translation.is_some())
     }
 
     /// Whether Google Translate made the translation shown.
@@ -604,10 +619,11 @@ struct Overlay {
     game: String,
     hub: web::Hub,
     pictures: Arc<ocr::Control>,
-    settings: ocr::Settings,
+    settings: RefCell<ocr::Settings>,
     /// the background and the size of the text of the strip, and the colour of the message
     sizes: gtk4::CssProvider,
     look: gtk4::CssProvider,
+    styled: RefCell<(String, String)>,
     strip: gtk4::Window,
     stage: gtk4::Fixed,
     frame: gtk4::Overlay,
@@ -1066,8 +1082,16 @@ impl Overlay {
             self.source.remove_css_class("pictures");
         }
         let (sizes, colour) = strip_style(&ui.look);
-        self.sizes.load_from_data(&sizes);
-        self.look.load_from_data(&colour);
+        let mut styled = self.styled.borrow_mut();
+        if styled.0 != sizes {
+            self.sizes.load_from_data(&sizes);
+            styled.0 = sizes;
+        }
+        if styled.1 != colour {
+            self.look.load_from_data(&colour);
+            styled.1 = colour;
+        }
+        drop(styled);
         // the first-time help takes the place of what the game says
         self.intro.set_visible(ui.intro);
         if ui.intro {
@@ -1429,8 +1453,8 @@ impl Overlay {
                 "Dịch lại câu này",
                 Box::new(|o| {
                     let asked = o.ui.borrow_mut().shown.retranslate();
-                    if let Some((seq, index)) = asked {
-                        translate::redo(seq, index);
+                    if let Some((seq, line)) = asked {
+                        translate::redo(seq, line);
                         o.render();
                     }
                 }),
@@ -1595,11 +1619,48 @@ impl Overlay {
     /// The tab of reading the text box from pictures.
     fn ocr_page(self: &Rc<Self>, window: &gtk4::Window) -> gtk4::Box {
         let page = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-        let about = gtk4::Label::new(Some("OCR đọc khung thoại từ ảnh chụp game, cho game chưa có profile. Cần key Gemini (tab Dịch)."));
+        let describe = |backend: ocr::Backend| match backend {
+            ocr::Backend::Meiki if meiki::ready() => {
+                "MeikiOCR đọc chữ Nhật ngay trên máy, không cần key và dùng được với mọi nguồn dịch. Bộ model offline đã có sẵn trên máy."
+            }
+            ocr::Backend::Meiki => {
+                "MeikiOCR đọc chữ Nhật ngay trên máy, không cần key và dùng được với mọi nguồn dịch. Lần đầu bật sẽ tự tải bộ model (~44 MB)."
+            }
+            ocr::Backend::Gemini => {
+                "Gemini Vision đọc ảnh khung thoại và dịch luôn trong một lần gọi (hợp cho game bố cục/font lạ). Cần key Gemini ở tab Dịch."
+            }
+        };
+        let current = self.settings.borrow().effective_backend();
+        let about = gtk4::Label::new(Some(describe(current)));
         about.set_xalign(0.0);
         about.set_wrap(true);
         about.set_max_width_chars(48);
         page.append(&about);
+
+        let engine_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let engine_label = gtk4::Label::new(Some("Bộ đọc OCR"));
+        engine_label.set_xalign(0.0);
+        engine_label.set_hexpand(true);
+        let engines = gtk4::DropDown::from_strings(&ocr::Backend::ALL.map(|b| b.2));
+        engines.set_selected(ocr::Backend::ALL.iter().position(|b| b.0 == current).unwrap_or(0) as u32);
+        let (overlay, about_label) = (self.clone(), about.clone());
+        engines.connect_selected_notify(move |engines| {
+            let chosen = ocr::Backend::ALL.get(engines.selected() as usize).map_or(ocr::Backend::Meiki, |b| b.0);
+            about_label.set_text(describe(chosen));
+            overlay.settings.borrow_mut().clear_override();
+            if let Err(e) = ocr::save_chosen(chosen) {
+                overlay.hub.publish(json!({"type": "notice", "text": e}).to_string());
+                return;
+            }
+            if overlay.pictures.on() {
+                ocr::spawn(overlay.pid, overlay.settings.borrow().clone(), overlay.hub.clone(), overlay.pictures.clone());
+                overlay.hub.publish(json!({"type": "toast", "text": format!("Đã chuyển OCR sang {}.", chosen.label())}).to_string());
+            }
+        });
+        engine_row.append(&engine_label);
+        engine_row.append(&engines);
+        page.append(&engine_row);
+
         let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let named = gtk4::Label::new(Some("Đọc bằng ảnh chụp"));
         named.set_xalign(0.0);
@@ -1636,8 +1697,8 @@ impl Overlay {
     /// Lists the services by the strip for the reader to choose who
     /// translates from here on. One that is not set up says what it lacks.
     fn choose_service(self: &Rc<Self>) {
-        if self.pictures.on() {
-            let told = "Khi OCR bật, Gemini đọc ảnh và dịch luôn trong một lần gọi, nên không đổi nguồn dịch được.";
+        if self.pictures.on() && self.settings.borrow().effective_backend() == ocr::Backend::Gemini {
+            let told = "Khi dùng Gemini Vision cho OCR, Gemini đọc ảnh và dịch luôn trong một lần gọi. Đổi sang MeikiOCR ở tab OCR nếu muốn dùng nguồn dịch khác.";
             return self.hub.publish(json!({"type": "notice", "text": told}).to_string());
         }
         let menu = gtk4::Popover::new();
@@ -1669,8 +1730,9 @@ impl Overlay {
     /// Has the text box read from pictures, asking first where it is if it
     /// was never pointed out.
     fn read_pictures(self: &Rc<Self>) {
-        if ocr::saved_region(&self.game).is_some() {
-            ocr::spawn(self.pid, self.settings.clone(), self.hub.clone(), self.pictures.clone());
+        let repick = self.settings.borrow_mut().take_pick();
+        if !repick && ocr::saved_region(&self.game).is_some() {
+            ocr::spawn(self.pid, self.settings.borrow().clone(), self.hub.clone(), self.pictures.clone());
         } else {
             self.pick(true);
         }
@@ -1728,7 +1790,7 @@ impl Overlay {
                 ocr::save_region(&overlay.game, region);
                 // a reader at work goes on with the new box
                 if read || overlay.pictures.on() {
-                    ocr::spawn(overlay.pid, overlay.settings.clone(), overlay.hub.clone(), overlay.pictures.clone());
+                    ocr::spawn(overlay.pid, overlay.settings.borrow().clone(), overlay.hub.clone(), overlay.pictures.clone());
                 }
             })
         };
@@ -1981,6 +2043,7 @@ impl Overlay {
                         Err(error) => connection.set_text(&error),
                         Ok(catalog) => {
                             let mut settings = speech.settings();
+                            speech.remember_catalog(&settings.endpoint, &catalog);
                             if settings.voice.is_empty() {
                                 settings.voice = catalog.voices.iter().find(|voice| voice.id == catalog.default).unwrap_or(&catalog.voices[0]).id.clone();
                                 if let Err(error) = speech.apply(settings.clone()) { connection.set_text(&error); return glib::ControlFlow::Break; }
@@ -2194,10 +2257,10 @@ impl Overlay {
                     row.set_visible(wanted);
                 }
                 note.set_text(match service {
-                    Service::Gemini => "Để trống model thì dùng Flash-Lite mới nhất. Key này cũng dùng cho OCR.",
+                    Service::Gemini => "Để trống model thì dùng Flash-Lite mới nhất. Key này cũng dùng khi chọn Gemini Vision ở tab OCR.",
                     Service::OpenAi => "Phải ghi tên model.",
                     Service::DeepSeek => "",
-                    Service::Claude => "Mặc định claude-opus-5-5; claude-haiku-5-5 rẻ và nhanh hơn nhiều.",
+                    Service::Claude => "Mặc định claude-opus-5-5.",
                     Service::Local => "Server nói kiểu OpenAI (Ollama, LM Studio...). Phải ghi tên model; key có thể để trống.",
                     Service::Google => "Không cần key. Dịch từng câu rời, không có ngữ cảnh, kém các model.",
                 });
@@ -2306,8 +2369,8 @@ impl Overlay {
     }
 }
 
-fn run(events: Receiver<String>, hub: web::Hub, pid: u32, pictures: Arc<ocr::Control>, settings: ocr::Settings, reading: bool, speech: tts::Control) -> Result<(), String> {
-    let overlay = build(screen::open()?, events, hub, pid, pictures, settings, reading, speech)?;
+fn run(session: Session) -> Result<(), String> {
+    let overlay = build(screen::open()?, session)?;
     glib::timeout_add_local(TICK, move || {
         overlay.tick();
         glib::ControlFlow::Continue
@@ -2316,7 +2379,8 @@ fn run(events: Receiver<String>, hub: web::Hub, pid: u32, pictures: Arc<ocr::Con
     Ok(())
 }
 
-fn build(screen: Box<dyn Screen>, events: Receiver<String>, hub: web::Hub, pid: u32, pictures: Arc<ocr::Control>, settings: ocr::Settings, reading: bool, speech: tts::Control) -> Result<Rc<Overlay>, String> {
+fn build(screen: Box<dyn Screen>, session: Session) -> Result<Rc<Overlay>, String> {
+    let Session { events, hub, pid, pictures, settings, reading, speech } = session;
     gtk4::init().map_err(|e| e.to_string())?;
     if !gtk4_layer_shell::is_supported() {
         return Err("the compositor has no layer shell".to_string());
@@ -2526,12 +2590,13 @@ fn build(screen: Box<dyn Screen>, events: Receiver<String>, hub: web::Hub, pid: 
     let (asks, asked) = mpsc::channel::<(u64, String)>();
     let (answer, answers) = mpsc::channel();
     thread::spawn(move || {
+        let mut store = None;
         while let Ok(mut ask) = asked.recv() {
             // the pointer has moved on from all but the last
             while let Ok(later) = asked.try_recv() {
                 ask = later;
             }
-            if answer.send((ask.0, lookup::find(&ask.1))).is_err() {
+            if answer.send((ask.0, lookup::find_with(&mut store, &ask.1))).is_err() {
                 return;
             }
         }
@@ -2546,9 +2611,10 @@ fn build(screen: Box<dyn Screen>, events: Receiver<String>, hub: web::Hub, pid: 
     both.append(&mode_now);
     mode.set_child(Some(&both));
 
-    let game = mem::name(pid);
-    let look = saved_looks().get(&game).map(Look::from_json).unwrap_or_default();
-    let ui = Ui { shown: Shown::default(), look, locked: true, game: None, placed: None, strip: (0, 0, 0), picking: false, reading, intro: !intro_read(&saved_looks()), selection: None, copied: None, hover: None, asked: None, lookups: 0, over_meaning: false, away: 0, history_open: false, expanded_height: 160, chrome_height: 0, icon_at: (0, 0) };
+    let game = screen::game_id(pid);
+    let saved = saved_looks();
+    let look = look_in(&saved, &game);
+    let ui = Ui { shown: Shown::default(), look, locked: true, game: None, placed: None, strip: (0, 0, 0), picking: false, reading, intro: !intro_read(&saved), selection: None, copied: None, hover: None, asked: None, lookups: 0, over_meaning: false, away: 0, history_open: false, expanded_height: 160, chrome_height: 0, icon_at: (0, 0) };
     let overlay = Rc::new(Overlay {
         ui: RefCell::new(ui),
         events,
@@ -2558,9 +2624,10 @@ fn build(screen: Box<dyn Screen>, events: Receiver<String>, hub: web::Hub, pid: 
         game,
         hub,
         pictures,
-        settings,
+        settings: RefCell::new(settings),
         sizes,
         look: look_style,
+        styled: RefCell::default(),
         strip,
         stage,
         frame,
@@ -2843,12 +2910,15 @@ mod tests {
         let opts = crate::Opts {
             args: Vec::new(), min: 4, all: false, clip: false, raw: false,
             translate: false, to: "vi".to_string(), model: None, web: false,
-            open: false, port: 0, debug: false, pick: false, overlay: true, via: None,
+            open: false, port: 0, debug: false, pick: false, overlay: true, via: None, ocr: None,
         };
         let hub = web::Hub::default();
         let speech = tts::start(&hub, std::process::id());
-        let overlay = build(Box::new(Desktop), hub.subscribe(), hub.clone(), std::process::id(),
-                            Arc::new(ocr::Control::default()), ocr::Settings::of(&opts), false, speech).unwrap();
+        let session = Session {
+            events: hub.subscribe(), hub: hub.clone(), pid: std::process::id(),
+            pictures: Arc::new(ocr::Control::default()), settings: ocr::Settings::of(&opts, None), reading: false, speech,
+        };
+        let overlay = build(Box::new(Desktop), session).unwrap();
         overlay.ui.borrow_mut().intro = false;
         overlay.ui.borrow_mut().look.mode = Mode::Both;
         overlay.render();
@@ -3310,5 +3380,25 @@ mod tests {
     fn modes_have_names() {
         assert_eq!(Mode::Both.name(), "Cả hai");
         assert_eq!(Mode::ALL.map(|m| m.0.name()).len(), 3);
+    }
+
+    #[test]
+    fn ryujinx_looks_fall_back_and_non_ocr_messages_retranslate() {
+        let saved = json!({"Ryujinx": {"font": 32}, "Ryujinx/0100F6A00A684000": {"font": 40}});
+        assert_eq!(look_in(&saved, "Ryujinx/0100F6A00A684000").font, 40);
+        assert_eq!(look_in(&saved, "Ryujinx/0100000000000001").font, 32);
+        let mut shown = Shown::default();
+        shown.take(r#"{"type":"message","seq":7,"source":"watch","name":"桜","lines":["おはよう"]}"#);
+        shown.take(r#"{"type":"translation","seq":7,"tr":"Chào"}"#);
+        assert!(shown.retranslatable());
+        assert_eq!(shown.retranslate(), Some((7, translate::Line { speaker: Some("桜".to_string()), text: "おはよう".to_string() })));
+        shown.take(r#"{"type":"message","seq":8,"source":"ocr","lines":["テスト"]}"#);
+        shown.take(r#"{"type":"translation","seq":8,"tr":"Thử"}"#);
+        assert!(!shown.retranslatable());
+        shown.take(r#"{"type":"message","seq":9,"source":"ocr","retranslatable":true,"name":"成歩堂","lines":["異議あり！"]}"#);
+        shown.take(r#"{"type":"translation","seq":9,"tr":"Phản đối!"}"#);
+        assert_eq!(shown.source().as_deref(), Some("Đọc từ ảnh"));
+        assert!(shown.retranslatable());
+        assert_eq!(shown.retranslate(), Some((9, translate::Line { speaker: Some("成歩堂".to_string()), text: "異議あり！".to_string() })));
     }
 }

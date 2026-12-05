@@ -75,12 +75,17 @@ pub struct Region {
     pub bottom: f64,
 }
 
-/// A grey picture, one shade below `SHADES` for each pixel.
-#[derive(Clone, PartialEq)]
+/// A picture of the text box: 16 shades of grey shrunk to `MAX_WIDTH` for
+/// telling changes and sending to Gemini, plus the full-size BGR pixels for
+/// local OCR.
+#[derive(Clone, PartialEq, Debug)]
 pub struct Picture {
     pub width: usize,
     pub height: usize,
     pub shades: Vec<u8>,
+    pub raw_width: usize,
+    pub raw_height: usize,
+    pub bgr: Vec<u8>,
 }
 
 /// A window of the desktop, as the launcher shows it.
@@ -245,8 +250,11 @@ impl X11 {
         if image.data.len() != w * h * 4 {
             return None;
         }
-        let grey: Vec<u8> = image.data.chunks_exact(4).map(|p| ((p[2] as u32 * 77 + p[1] as u32 * 150 + p[0] as u32 * 29) >> 8) as u8).collect();
-        Some(Picture::from_grey(&grey, w, h))
+        let mut bgr = Vec::with_capacity(w * h * 3);
+        for p in image.data.chunks_exact(4) {
+            bgr.extend_from_slice(&p[..3]);
+        }
+        Some(Picture::from_bgr(bgr, w, h))
     }
 }
 
@@ -442,6 +450,35 @@ pub fn wayland_windows(pids: &[u32]) -> Vec<Listed> {
     Kwin::shared().map(|kwin| kwin.listed(pids)).unwrap_or_default()
 }
 
+/// Extracts a 16-digit Switch title id (`0100...`) from an emulator window's title.
+pub fn title_id(title: &str) -> Option<String> {
+    title.split(|c: char| !c.is_ascii_hexdigit()).find(|s| s.len() == 16 && s.starts_with("0100")).map(str::to_uppercase)
+}
+
+/// Title of the largest window of `pid`, reusing `x11` and falling back to KWin on KDE.
+pub fn title_of(pid: u32, x11: &mut Option<X11>) -> Option<String> {
+    if x11.is_none() {
+        *x11 = X11::open().ok();
+    }
+    if let Some(found) = x11.as_ref().and_then(|x| by_process(x.windows(), 0).into_iter().find(|w| w.pid == pid)) {
+        if !found.title.is_empty() {
+            return Some(found.title);
+        }
+    }
+    wayland_windows(&[pid]).into_iter().max_by_key(|w| w.area).map(|w| w.title).filter(|t| !t.is_empty())
+}
+
+/// Key under which a game's look and OCR text box are saved: the process name,
+/// or `Ryujinx/<title-id>` when Ryujinx names the Switch game in its window title.
+pub fn game_id(pid: u32) -> String {
+    let name = crate::mem::name(pid);
+    if !name.eq_ignore_ascii_case("ryujinx") {
+        return name;
+    }
+    let mut x11 = None;
+    title_of(pid, &mut x11).as_deref().and_then(title_id).map_or(name, |id| format!("Ryujinx/{id}"))
+}
+
 /// The way to ask the desktop about windows. By default the X server, and
 /// KWin for what the X server does not have (on KDE); `VNTEXT_SCREEN=kwin`
 /// has KWin asked about everything, `VNTEXT_SCREEN=x11` the X server alone.
@@ -464,6 +501,17 @@ fn is_kde() -> bool {
 }
 
 impl Picture {
+    /// Keeps the full-size BGR pixels for local OCR alongside the shrunk
+    /// 16-shade grey copy used to detect changes and build compact PNGs.
+    pub fn from_bgr(bgr: Vec<u8>, width: usize, height: usize) -> Picture {
+        let grey: Vec<u8> = bgr.chunks_exact(3).map(|p| ((p[2] as u32 * 77 + p[1] as u32 * 150 + p[0] as u32 * 29) >> 8) as u8).collect();
+        let mut picture = Picture::from_grey(&grey, width, height);
+        picture.raw_width = width;
+        picture.raw_height = height;
+        picture.bgr = bgr;
+        picture
+    }
+
     /// Shrinks a picture of 256 greys to at most `MAX_WIDTH` across, each
     /// pixel the average of a square of the original, and keeps `SHADES`.
     pub fn from_grey(grey: &[u8], width: usize, height: usize) -> Picture {
@@ -476,7 +524,13 @@ impl Picture {
                 shades.push((sum / (by * by) as u32 * SHADES / 256) as u8);
             }
         }
-        Picture { width: w, height: h, shades }
+        Picture { width: w, height: h, shades, raw_width: 0, raw_height: 0, bgr: Vec::new() }
+    }
+
+    /// Drops the full-size BGR buffer once a picture only needs to be
+    /// remembered for `difference`.
+    pub fn light(&self) -> Picture {
+        Picture { width: self.width, height: self.height, shades: self.shades.clone(), raw_width: 0, raw_height: 0, bgr: Vec::new() }
     }
 
     /// The share of pixels that are clearly not the same in the two pictures;
@@ -505,6 +559,30 @@ impl Picture {
         let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
         chunk(&mut file, b"IHDR", &header);
         chunk(&mut file, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&rows, 9));
+        chunk(&mut file, b"IEND", &[]);
+        file
+    }
+
+    /// The full-size BGR picture as an 8-bit RGB PNG, or `png()` when only
+    /// shades are present.
+    pub fn color_png(&self) -> Vec<u8> {
+        if self.bgr.len() != self.raw_width * self.raw_height * 3 || self.raw_width == 0 || self.raw_height == 0 {
+            return self.png();
+        }
+        let mut rows = Vec::with_capacity((self.raw_width * 3 + 1) * self.raw_height);
+        for row in self.bgr.chunks_exact(self.raw_width * 3) {
+            rows.push(0);
+            for p in row.chunks_exact(3) {
+                rows.extend_from_slice(&[p[2], p[1], p[0]]);
+            }
+        }
+        let mut header = Vec::new();
+        header.extend((self.raw_width as u32).to_be_bytes());
+        header.extend((self.raw_height as u32).to_be_bytes());
+        header.extend([8, 2, 0, 0, 0]);
+        let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+        chunk(&mut file, b"IHDR", &header);
+        chunk(&mut file, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6));
         chunk(&mut file, b"IEND", &[]);
         file
     }
@@ -587,13 +665,21 @@ mod tests {
 
     #[test]
     fn png_layout() {
-        let picture = Picture { width: 3, height: 2, shades: vec![0, 15, 7, 1, 2, 3] };
+        let picture = Picture { width: 3, height: 2, shades: vec![0, 15, 7, 1, 2, 3], raw_width: 0, raw_height: 0, bgr: Vec::new() };
         let file = picture.png();
         assert_eq!(&file[12..16], b"IHDR");
         assert_eq!(&file[16..24], &[0, 0, 0, 3, 0, 0, 0, 2]);
         let data = u32::from_be_bytes(file[33..37].try_into().unwrap()) as usize;
         let rows = miniz_oxide::inflate::decompress_to_vec_zlib(&file[41..41 + data]).unwrap();
         assert_eq!(rows, [0, 0x0F, 0x70, 0, 0x12, 0x30]);
+
+        let colored = Picture::from_bgr(vec![10, 20, 30, 40, 50, 60], 2, 1);
+        let rgb = colored.color_png();
+        assert_eq!(&rgb[16..29], &[0, 0, 0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+        let rgb_len = u32::from_be_bytes(rgb[33..37].try_into().unwrap()) as usize;
+        let rgb_rows = miniz_oxide::inflate::decompress_to_vec_zlib(&rgb[41..41 + rgb_len]).unwrap();
+        assert_eq!(rgb_rows, [0, 30, 20, 10, 60, 50, 40]);
+        assert!(colored.light().bgr.is_empty());
     }
 
     #[test]
@@ -607,9 +693,16 @@ mod tests {
 
     #[test]
     fn differences() {
-        let a = Picture { width: 2, height: 2, shades: vec![0, 0, 8, 8] };
-        let b = Picture { width: 2, height: 2, shades: vec![1, 0, 8, 15] };
+        let a = Picture { width: 2, height: 2, shades: vec![0, 0, 8, 8], raw_width: 0, raw_height: 0, bgr: Vec::new() };
+        let b = Picture { width: 2, height: 2, shades: vec![1, 0, 8, 15], raw_width: 0, raw_height: 0, bgr: Vec::new() };
         assert_eq!(a.difference(&b), 0.25);
-        assert_eq!(a.difference(&Picture { width: 4, height: 1, shades: vec![0; 4] }), 1.0);
+        assert_eq!(a.difference(&Picture { width: 4, height: 1, shades: vec![0; 4], raw_width: 0, raw_height: 0, bgr: Vec::new() }), 1.0);
+    }
+
+    #[test]
+    fn switch_title_ids_in_window_titles() {
+        assert_eq!(title_id("Ryujinx 1.1.1403 - Umineko (0100f6a00a684000) (v1.0.1)"), Some("0100F6A00A684000".to_string()));
+        assert_eq!(title_id("Ryujinx"), None);
+        assert_eq!(title_id("0200F6A00A684000"), None);
     }
 }

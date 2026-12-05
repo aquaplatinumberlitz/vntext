@@ -100,7 +100,7 @@ impl Pack {
                 passages.push(Some(messages.len()));
                 messages.push(Message::Text(arguments.get(20 + channel..20 + channel + length)?.to_vec()));
             }
-            scripts.push(Script { head: script[..HEADER + 8].to_vec(), passages });
+            scripts.push(Script { head: script.get(..HEADER + 8)?.to_vec(), passages });
         }
         let by_head = scripts.iter().enumerate().map(|(i, s)| (s.head.clone(), i)).collect();
         (!messages.is_empty()).then_some(Pack { file, scripts, by_head, messages })

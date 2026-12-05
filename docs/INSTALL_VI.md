@@ -1,8 +1,9 @@
 # Cài vntext từ source
 
-Chỉ cài client trích text/phát audio ở đây. Nếu muốn nối cả Anki và
-A.I.VOICE2, làm [Quickstart chung](https://github.com/aquaplatinumberlitz/aivoice2-anki/blob/main/docs/QUICKSTART_VI.md)
-trước; bộ cài Anki đã có backend mới. Không build worker Wine trong repo này.
+Hướng dẫn này cài `vntext` trên Linux để đọc phụ đề, dịch, tra từ và phát
+audio. Nếu bạn cài kèm bộ A.I.VOICE2 + Anki, hãy hoàn tất bước cài backend ở
+[Quickstart chung](https://github.com/aquaplatinumberlitz/aivoice2-anki/blob/main/docs/QUICKSTART_VI.md)
+*(repo private)* trước hoặc sau khi cài `vntext`.
 
 ## 1. Kiểm máy có đáp ứng không
 
@@ -53,12 +54,9 @@ command -v pw-play wl-copy
 ```
 
 Mong đợi có version Rust/Cargo, GTK ít nhất 4.10, layer-shell **cho GTK4** và
-hai lệnh có đường dẫn. Gói gtk-layer-shell dành cho GTK3 không thay được
-`gtk4-layer-shell`. Nếu apt không có gói hoặc version quá thấp, dùng distro
-có bản phù hợp thay vì tiếp tục build; đừng tự ghi đè GTK hệ thống.
-Đã đối chiếu tên gói layer-shell trong [Ubuntu packages](https://packages.ubuntu.com/search?keywords=gtk4-layer-shell&searchon=names&suite=all&section=all)
-và [Debian packages](https://packages.debian.org/search?keywords=gtk4-layer-shell&searchon=names&suite=all&section=all).
-Lệnh gói được kiểm cú pháp, chưa phải chứng nhận build trên mọi distro.
+hai lệnh có đường dẫn. Gói `gtk-layer-shell` dành cho GTK3 không thay được
+`gtk4-layer-shell`. Nếu distro chưa có gói phù hợp, ưu tiên chuyển sang distro
+hỗ trợ sẵn thay vì ghi đè GTK hệ thống.
 
 ## 3. Lấy source và build một lần
 
@@ -86,10 +84,11 @@ Nút này hỏi mật khẩu và thay chính sách ptrace của hệ thống đ�
 cùng user đọc bộ nhớ nhau; chỉ bật khi bạn chấp nhận thay đổi đó. Không cần
 tắt quyền bảo vệ này chỉ để kiểm backend/Nghe thử TTS.
 
-Để nghe: **Giọng đọc → Kết nối nâng cao** → URL thật từ bộ cài Anki →
-**Làm mới giọng** → chọn giọng → **Nghe thử**. Xem [TTS_CLIENT_VI](TTS_CLIENT_VI.md)
-hoặc quay lại [Quickstart chung bước 5](https://github.com/aquaplatinumberlitz/aivoice2-anki/blob/main/docs/QUICKSTART_VI.md#5-cài-vntext-và-nối-cùng-backend).
-Anki/Editor không cần mở và không cần service TTS thứ hai.
+Để nghe A.I.VOICE2: bấm biểu tượng loa trên dải nổi (hoặc mở tab **Giọng đọc**),
+chọn giọng → **Nghe thử**. Nếu dịch vụ được bật từ bộ cài mới, `vntext` tự nhận
+địa chỉ kết nối qua `~/.config/aivoice2-local/active.json`; nếu dùng bản cài cũ
+hoặc cổng riêng, mở **Kết nối nâng cao**, dán URL rồi bấm **Làm mới giọng**.
+Chi tiết ở [TTS_CLIENT_VI](TTS_CLIENT_VI.md). Anki/Editor không cần mở khi nghe.
 
 ## Nếu chưa chạy được
 
@@ -104,5 +103,6 @@ Anki/Editor không cần mở và không cần service TTS thứ hai.
 | Không phát TTS | Kiểm URL thật, backend ready, giọng còn được cài, pw-play và thiết bị âm thanh |
 
 Dịch/OCR và từ điển là bước cấu hình riêng sau khi tool mở được. Không cần
-API key dịch hoặc OCR để build, test câu mẫu TTS hay đọc game có profile.
+API key nào để build, đọc game có profile, đọc khung thoại bằng MeikiOCR
+offline mặc định, dịch qua Google Dịch hoặc test câu mẫu TTS.
 Cách dùng tiếp: [USER_GUIDE_VI](USER_GUIDE_VI.md).

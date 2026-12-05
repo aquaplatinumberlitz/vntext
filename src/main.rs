@@ -9,6 +9,7 @@ mod explain;
 mod install;
 mod kwin;
 mod launcher;
+mod meiki;
 mod mem;
 mod ocr;
 mod overlay;
@@ -41,8 +42,9 @@ usage:
   vntext install                                         put vntext in the application menu
   vntext doctor                                          check what vntext needs on this machine
   vntext auto    <pid|name> [--clip]                     follow a game whose engine has a profile
-  vntext ocr     <pid|name> [--pick] [--clip]            read the text box of any game from pictures of it
-                                                         (needs a Gemini API key)
+  vntext ocr     <pid|name> [--ocr meiki|gemini] [--pick] [--clip]
+                                                         read the text box of any game from pictures of it
+                                                         (offline MeikiOCR by default, or Gemini Vision)
 
 for looking into a game that has no profile yet:
   vntext strings <pid|name> [--min N] [--all]            dump every Japanese string in memory
@@ -53,9 +55,10 @@ for looking into a game that has no profile yet:
   --min N   minimum characters per string (default 4)
   --all     also scan read-only memory
   --clip    copy each line to the clipboard (wl-copy)
+  --ocr     ocr backend: meiki (offline ONNX, default) or gemini (Gemini Vision)
   --pick    ocr: point out the text box again (asked the first time a game is read)
 
-auto and ocr also take:
+auto, ocr and watch also take:
   --raw          print text as the engine stores it, control codes included
   --debug        log every change of the cells that hold a reading position
   --web          serve a live page for reading with Yomitan (http://127.0.0.1:8777)
@@ -80,7 +83,7 @@ const READ_LEN: usize = 4096;
 /// Printed lines remembered for duplicate / fragment suppression.
 const HISTORY: usize = 30;
 
-struct Opts {
+pub(crate) struct Opts {
     args: Vec<String>,
     min: usize,
     all: bool,
@@ -96,6 +99,7 @@ struct Opts {
     pick: bool,
     overlay: bool,
     via: Option<translate::Service>,
+    ocr: Option<ocr::Backend>,
 }
 
 fn parse_args() -> Opts {
@@ -115,6 +119,7 @@ fn parse_args() -> Opts {
         pick: false,
         overlay: false,
         via: None,
+        ocr: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -132,6 +137,10 @@ fn parse_args() -> Opts {
             "--via" => {
                 let named = it.next().and_then(|v| translate::Service::named(&v));
                 o.via = Some(named.unwrap_or_else(|| die("--via needs one of: gemini, openai, deepseek, claude, local, google")));
+            }
+            "--ocr" => {
+                let named = it.next().and_then(|v| ocr::Backend::named(&v));
+                o.ocr = Some(named.unwrap_or_else(|| die("--ocr needs one of: meiki, gemini")));
             }
             "--to" => o.to = it.next().unwrap_or_else(|| die("--to needs a language")),
             "--model" => o.model = Some(it.next().unwrap_or_else(|| die("--model needs a model id"))),
@@ -239,7 +248,7 @@ fn main() {
             }
         }
         ["ocr", target] => ocr::run(mem::resolve(target).unwrap_or_else(|e| die(&e)), &o, true),
-        ["shot", target, file] => ocr::shot(mem::resolve(target).unwrap_or_else(|e| die(&e)), file),
+        ["shot", target, file] => ocr::shot(mem::resolve(target).unwrap_or_else(|e| die(&e)), file, o.ocr),
         ["strings", target] => strings(open(target), cfg, &o),
         ["find", target, needle] => find(open(target), needle, &o),
         ["watch", target, addr, enc] => {
@@ -343,7 +352,9 @@ struct Track {
 }
 
 fn watch(p: Proc, addr: u64, enc: Enc, o: &Opts) {
-    let mut out = Printer { clip: o.clip, recent: VecDeque::new() };
+    let rich = o.overlay || o.web || o.translate;
+    let pipe = rich.then(|| Pipeline::start(p.pid, o));
+    let mut out = Printer { clip: o.clip && !rich, recent: VecDeque::new() };
     let mut t = Track { addr, enc, text: String::new(), since: Instant::now(), printed: String::new() };
     let mut buf = vec![0u8; READ_LEN];
     loop {
@@ -351,8 +362,21 @@ fn watch(p: Proc, addr: u64, enc: Enc, o: &Opts) {
             die("target process is gone");
         }
         if t.text != t.printed && t.since.elapsed() >= STABLE {
-            out.emit(&t.text, addr, enc, "");
             t.printed = t.text.clone();
+            if let Some(pipe) = &pipe {
+                let now = Instant::now();
+                let duplicate = out.fragment(&t.text) || out.recent.iter().any(|(s, at)| s == &t.text && now - *at < Duration::from_secs(2));
+                if !duplicate && !pipe.quiet() {
+                    out.recent.push_back((t.text.clone(), now));
+                    if out.recent.len() > HISTORY {
+                        out.recent.pop_front();
+                    }
+                    let passage = engines::Passage { speaker: None, lines: t.text.lines().map(str::to_string).collect(), raw: t.text.clone() };
+                    pipe.emit("watch", None, passage, Vec::new(), Vec::new(), None);
+                }
+            } else {
+                out.emit(&t.text, addr, enc, "");
+            }
         }
         thread::sleep(TICK);
     }
@@ -388,76 +412,175 @@ const CONTEXT: usize = 8;
 /// Pause after a translation request that failed.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 
-/// Engine-profile mode: follow the game's reading position and print each
-/// passage as the game reaches it.
-fn follow(p: Proc, engine: Arc<dyn Engine>, o: &Opts) {
-    eprintln!("engine: {}, {} passages", engine.name(), engine.len());
-    if o.debug {
-        let dirs: Vec<String> = p.game_dirs().iter().map(|d| d.display().to_string()).collect();
-        eprintln!("\x1b[2m  game files are looked for in: {}\x1b[0m", dirs.join(", "));
-    }
-    let hub = web::Hub::default();
-    if o.web {
-        serve(&hub, o);
-    }
-    // while the reader has the text box read from pictures, the profile keeps quiet
-    let pictures = Arc::new(ocr::Control::default());
-    if o.overlay {
-        overlay::start(hub.clone(), p.pid, pictures.clone(), ocr::Settings::of(o), false, o.web);
-    }
-    let translator = o.translate.then(|| translate::Translator::new(&o.to, o.model.clone(), o.via)).and_then(|made| match made {
-        Ok(translator) => Some(translator),
-        // a key can be entered on the overlay, for the next run
-        Err(e) if o.overlay => {
-            hub.publish(explain::event("notice", &e));
-            eprintln!("\x1b[33mnot translating: {e}\x1b[0m");
-            None
-        }
-        Err(e) => die(&e),
-    });
-    let jobs = translator.map(|translator| {
-        eprintln!("translating with {}", translator.client.model);
-        translate::set_at_work(translator.client.service);
-        let (tx, rx) = mpsc::channel();
-        let (engine, hub) = (engine.clone(), hub.clone());
-        let to = o.to.clone();
-        thread::spawn(move || translator_worker(translator, to, engine, hub, rx));
-        tx
-    });
+/// One passage sent to `translator_worker`, independent of how it was extracted.
+struct TranslationJob {
+    seq: u64,
+    label: Option<usize>,
+    current: translate::Line,
+    /// Earlier passages when the extractor knows the script; empty for live
+    /// streams, which use the worker's rolling history instead.
+    context: Vec<String>,
+    /// Upcoming passages to pre-translate when known; empty for live streams.
+    lookahead: Vec<translate::Line>,
+}
 
-    // A cell that looks like a reading position, and what it has been doing.
-    struct Watch {
-        cell: engines::Cell,
-        seen: bool,
-        reading: Option<usize>,
-        /// last passage it pointed at, kept while it points at none
-        passage: Option<usize>,
-        /// consecutive small steps forward through the script
-        steps: u32,
-    }
-    let watch = |cell| Watch { cell, seen: false, reading: None, passage: None, steps: 0 };
+/// Output sink shared by engine profiles, live memory watches and OCR:
+/// terminal, clipboard, web/overlay hub and background translation.
+pub(crate) struct Pipeline {
+    pub(crate) hub: web::Hub,
+    pub(crate) pictures: Arc<ocr::Control>,
+    jobs: Option<mpsc::Sender<TranslationJob>>,
+    worker_service: Arc<std::sync::atomic::AtomicUsize>,
+    clip: bool,
+    raw: bool,
+}
 
-    let mut cells: Vec<Watch> = engine.locate(&p, true).cells.into_iter().map(watch).collect();
-    match cells.iter().find(|w| w.cell.trusted) {
-        Some(w) => eprintln!("following reading position at {:x}", w.cell.addr),
-        None => eprintln!("waiting for the game to show text..."),
+impl Pipeline {
+    pub(crate) fn start(pid: u32, o: &Opts) -> Arc<Pipeline> {
+        Self::start_with(pid, o, false)
     }
-    let mut relocating: Option<Receiver<engines::Position>> = None;
-    let mut relocations = 0u32;
-    let mut retry = RELOCATE_FIRST;
-    let mut changed = Instant::now();
-    let mut last = None;
-    loop {
-        if !std::path::Path::new(&format!("/proc/{}", p.pid)).exists() {
-            die("target process is gone");
+
+    pub(crate) fn start_with(pid: u32, o: &Opts, reading_ocr: bool) -> Arc<Pipeline> {
+        use std::sync::atomic::AtomicUsize;
+        let hub = web::Hub::default();
+        if o.web {
+            serve(&hub, o);
         }
+        // while the reader has the text box read from pictures, other sources keep quiet
+        let pictures = Arc::new(ocr::Control::default());
+        let translator = o.translate.then(|| translate::Translator::new(&o.to, o.model.clone(), o.via)).and_then(|made| match made {
+            Ok(translator) => Some(translator),
+            // a key can be entered on the overlay, for the next run
+            Err(e) if o.overlay => {
+                hub.publish(explain::event("notice", &e));
+                eprintln!("\x1b[33mnot translating: {e}\x1b[0m");
+                None
+            }
+            Err(e) => die(&e),
+        });
+        let worker_service = Arc::new(AtomicUsize::new(usize::MAX));
+        let jobs = translator.map(|translator| {
+            eprintln!("translating with {}", translator.client.model);
+            let idx = translate::SERVICES.iter().position(|k| k.service == translator.client.service).unwrap_or(usize::MAX);
+            worker_service.store(idx, Ordering::Relaxed);
+            translate::set_at_work(translator.client.service);
+            let (tx, rx) = mpsc::channel();
+            let hub = hub.clone();
+            let to = o.to.clone();
+            let tracked = worker_service.clone();
+            thread::spawn(move || translator_worker_tracked(translator, to, hub, rx, tracked));
+            tx
+        });
+        let pipe = Arc::new(Pipeline { hub: hub.clone(), pictures: pictures.clone(), jobs, worker_service, clip: o.clip, raw: o.raw });
+        if o.overlay {
+            overlay::start(hub, pid, pictures, ocr::Settings::of(o, Some(pipe.clone())), reading_ocr, o.web);
+        }
+        pipe
+    }
+
+    pub(crate) fn has_translator(&self) -> bool {
+        self.jobs.is_some()
+    }
+
+    /// Restores the worker's active translation service badge after leaving
+    /// one-shot Gemini Vision OCR.
+    pub(crate) fn restore_service(&self) {
+        if let Some(known) = translate::SERVICES.get(self.worker_service.load(Ordering::Relaxed)) {
+            translate::set_at_work(known.service);
+        }
+    }
+
+    fn quiet(&self) -> bool {
+        self.pictures.on()
+    }
+
+    pub(crate) fn emit(
+        &self,
+        source: &str,
+        index: Option<usize>,
+        passage: engines::Passage,
+        context: Vec<String>,
+        lookahead: Vec<translate::Line>,
+        next_lines: Option<Vec<String>>,
+    ) {
+        let seq = self.hub.next_seq();
+        match index {
+            Some(index) => eprintln!("\x1b[2m[#{index}]\x1b[0m"),
+            None => eprintln!("\x1b[2m[{source}]\x1b[0m"),
+        }
+        if self.raw {
+            println!("{}", passage.raw);
+        } else {
+            passage.speaker.iter().for_each(|name| println!("\x1b[1;33m{name}\x1b[0m"));
+            passage.lines.iter().for_each(|l| println!("{l}"));
+        }
+        let _ = std::io::stdout().flush();
+        let text = passage.lines.join("\n");
+        if self.clip {
+            let _ = Command::new("wl-copy").arg("--").arg(&text).status();
+        }
+        self.hub.publish(
+            serde_json::json!({
+                "type": "message", "seq": seq, "source": source, "index": index,
+                "retranslatable": self.jobs.is_some(),
+                "next_lines": next_lines,
+                "name": passage.speaker, "lines": passage.lines, "translating": self.jobs.is_some(),
+            })
+            .to_string(),
+        );
+        if let Some(jobs) = &self.jobs {
+            let current = translate::Line { speaker: passage.speaker, text };
+            let _ = jobs.send(TranslationJob { seq, label: index, current, context, lookahead });
+        }
+    }
+}
+
+/// A cell that looks like a reading position, and what it has been doing.
+struct Watch {
+    cell: engines::Cell,
+    /// `locate` itself vouched for this cell as the live state
+    born_trusted: bool,
+    seen: bool,
+    reading: Option<usize>,
+    /// last passage it pointed at, kept while it points at none
+    passage: Option<usize>,
+    /// consecutive small steps forward through the script
+    steps: u32,
+}
+
+impl Watch {
+    fn new(cell: engines::Cell) -> Watch {
+        Watch { cell, born_trusted: cell.trusted, seen: false, reading: None, passage: None, steps: 0 }
+    }
+}
+
+/// Follows candidate position cells, promoting untrusted ones once they step
+/// like a reader and retiring stale ones when `locate` withdraws trust or
+/// their memory goes away.
+struct Tracker {
+    cells: Vec<Watch>,
+    last: Option<usize>,
+    emitted: bool,
+}
+
+impl Tracker {
+    fn new(initial: engines::Position) -> Tracker {
+        Tracker { cells: initial.cells.into_iter().map(Watch::new).collect(), last: None, emitted: false }
+    }
+
+    fn following(&self) -> bool {
+        self.cells.iter().any(|w| w.cell.trusted)
+    }
+
+    fn poll(&mut self, mut read: impl FnMut(u64) -> Option<usize>, debug: bool) -> Option<usize> {
+        let trusted_count = self.cells.iter().filter(|w| w.cell.trusted).count();
         let mut next = None;
-        for w in cells.iter_mut() {
-            let now = engine.read(&p, w.cell.addr);
+        for w in self.cells.iter_mut() {
+            let now = read(w.cell.addr);
             if w.seen && now == w.reading {
                 continue;
             }
-            if o.debug {
+            if debug {
                 eprintln!("\x1b[2m  {:x} {} {:?} -> {now:?}\x1b[0m", w.cell.addr, if w.cell.trusted { "live" } else { "copy?" }, w.reading);
             }
             (w.seen, w.reading) = (true, now);
@@ -466,6 +589,9 @@ fn follow(p: Proc, engine: Arc<dyn Engine>, o: &Opts) {
             // is being reused for something else jumps around.
             let forward = w.passage.is_some_and(|before| index > before && index - before <= READER_STEP);
             w.steps = if forward { w.steps + 1 } else { 0 };
+            if !forward && !w.born_trusted && w.cell.trusted && trusted_count > 1 {
+                w.cell.trusted = false;
+            }
             w.passage = Some(index);
             if !w.cell.trusted && w.steps >= STEPS_TO_TRUST {
                 w.cell.trusted = true;
@@ -475,55 +601,101 @@ fn follow(p: Proc, engine: Arc<dyn Engine>, o: &Opts) {
                 next = Some(index);
             }
         }
-        if let Some(index) = next.filter(|i| last != Some(*i) && !pictures.on()) {
-            last = Some(index);
-            changed = Instant::now();
-            retry = RELOCATE_FIRST;
-            let seq = hub.next_seq();
-            let passage = engine.passage(index);
-            eprintln!("\x1b[2m[#{index}]\x1b[0m");
-            if o.raw {
-                println!("{}", passage.raw);
+        // Right after a load or reopen, live and copy cells may stand on the
+        // same passage; show it once without marking the passive copies trusted.
+        if next.is_none() && !self.emitted {
+            let mut readings = self.cells.iter().filter_map(|w| w.reading);
+            if let Some(first) = readings.next() {
+                if readings.all(|r| r == first) {
+                    next = Some(first);
+                }
+            }
+        }
+        let chosen = next.filter(|i| self.last != Some(*i))?;
+        self.emitted = true;
+        self.last = Some(chosen);
+        Some(chosen)
+    }
+
+    fn merge(&mut self, found: engines::Position, mut readable: impl FnMut(u64) -> bool, debug: bool) {
+        self.cells.retain(|w| readable(w.cell.addr));
+        for cell in found.cells {
+            if let Some(w) = self.cells.iter_mut().find(|w| w.cell.addr == cell.addr) {
+                if cell.trusted && !w.cell.trusted {
+                    w.cell.trusted = true;
+                    w.born_trusted = true;
+                    eprintln!("following reading position at {:x}", cell.addr);
+                } else if !cell.trusted && w.born_trusted {
+                    w.born_trusted = false;
+                    w.cell.trusted = false;
+                    w.steps = 0;
+                }
             } else {
-                passage.speaker.iter().for_each(|name| println!("\x1b[1;33m{name}\x1b[0m"));
-                passage.lines.iter().for_each(|l| println!("{l}"));
+                if cell.trusted {
+                    eprintln!("following reading position at {:x}", cell.addr);
+                } else if debug {
+                    eprintln!("\x1b[2m  {:x} found, not trusted yet\x1b[0m", cell.addr);
+                }
+                self.cells.push(Watch::new(cell));
             }
-            let _ = std::io::stdout().flush();
-            if o.clip {
-                let _ = Command::new("wl-copy").arg("--").arg(passage.lines.join("\n")).status();
-            }
-            hub.publish(
-                serde_json::json!({
-                    "type": "message", "seq": seq, "source": "profile", "index": index,
-                    "next_lines": (index + 1 < engine.len()).then(|| engine.passage(index + 1).lines)
-                        .filter(|lines| lines.iter().map(|line| line.chars().count()).sum::<usize>() <= 160
-                            && !lines.iter().any(|line| line.starts_with('▶'))),
-                    "name": passage.speaker, "lines": passage.lines, "translating": jobs.is_some(),
-                })
-                .to_string(),
-            );
-            if let Some(jobs) = &jobs {
-                let _ = jobs.send((seq, index));
+        }
+    }
+}
+
+/// Engine-profile mode: follow the game's reading position and print each
+/// passage as the game reaches it.
+fn follow(p: Proc, engine: Arc<dyn Engine>, o: &Opts) {
+    eprintln!("engine: {}, {} passages", engine.name(), engine.len());
+    if o.debug {
+        let dirs: Vec<String> = p.game_dirs().iter().map(|d| d.display().to_string()).collect();
+        eprintln!("\x1b[2m  game files are looked for in: {}\x1b[0m", dirs.join(", "));
+    }
+    let pipe = Pipeline::start(p.pid, o);
+    let mut tracker = Tracker::new(engine.locate(&p, true));
+    match tracker.cells.iter().find(|w| w.cell.trusted) {
+        Some(w) => eprintln!("following reading position at {:x}", w.cell.addr),
+        None => eprintln!("waiting for the game to show text..."),
+    }
+    let mut relocating: Option<Receiver<engines::Position>> = None;
+    let mut relocations = 0u32;
+    let mut retry = RELOCATE_FIRST;
+    let mut changed = Instant::now();
+    loop {
+        if !std::path::Path::new(&format!("/proc/{}", p.pid)).exists() {
+            die("target process is gone");
+        }
+        if let Some(index) = tracker.poll(|addr| engine.read(&p, addr), o.debug) {
+            if !pipe.quiet() {
+                changed = Instant::now();
+                retry = RELOCATE_FIRST;
+                let passage = engine.passage(index);
+                let context: Vec<String> = (index.saturating_sub(CONTEXT)..index).map(|i| engine.passage(i).lines.join("\n")).collect();
+                let lookahead: Vec<translate::Line> = (index + 1..engine.len().min(index + 1 + LOOKAHEAD))
+                    .map(|i| {
+                        let p = engine.passage(i);
+                        translate::Line { speaker: p.speaker, text: p.lines.join("\n") }
+                    })
+                    .collect();
+                let next_lines = (index + 1 < engine.len())
+                    .then(|| engine.passage(index + 1).lines)
+                    .filter(|lines| {
+                        lines.iter().map(|line| line.chars().count()).sum::<usize>() <= 160
+                            && !lines.iter().any(|line| line.starts_with('▶'))
+                    });
+                pipe.emit("profile", Some(index), passage, context, lookahead, next_lines);
+            } else {
+                // Keep `last` open while OCR is temporarily active so resuming profile mode can emit again.
+                tracker.last = None;
             }
         }
 
-        let following = cells.iter().any(|w| w.cell.trusted);
+        let following = tracker.following();
         match relocating.as_ref().map(|rx| rx.try_recv()) {
             Some(Ok(found)) => {
                 relocating = None;
                 changed = Instant::now();
                 retry = (retry * 2).min(RELOCATE_MAX);
-                // cells that no longer match are kept: they may only be between passages
-                for cell in found.cells {
-                    if !cells.iter().any(|w| w.cell.addr == cell.addr) {
-                        if cell.trusted {
-                            eprintln!("following reading position at {:x}", cell.addr);
-                        } else if o.debug {
-                            eprintln!("\x1b[2m  {:x} found, not trusted yet\x1b[0m", cell.addr);
-                        }
-                        cells.push(watch(cell));
-                    }
-                }
+                tracker.merge(found, |addr| p.read(addr, &mut [0u8; 1]) == 1, o.debug);
             }
             Some(Err(TryRecvError::Disconnected)) => relocating = None,
             Some(Err(TryRecvError::Empty)) => {}
@@ -550,17 +722,26 @@ fn follow(p: Proc, engine: Arc<dyn Engine>, o: &Opts) {
 /// (a few sentences by one speaker) is translated as a whole: the sentences
 /// lean on each other too much to be translated one at a time.
 ///
-/// Requests run on their own thread and reach ahead of the reader: a new one
-/// is started while half of the lookahead is still cached, so that a
-/// translation is normally there by the time its passage is shown.
-fn translator_worker(t: translate::Translator, o_to: String, engine: Arc<dyn Engine>, hub: web::Hub, jobs: Receiver<(u64, usize)>) {
+/// Requests run on their own thread and reach ahead of the reader when
+/// upcoming lines are supplied: a new one is started while half of the
+/// lookahead is still cached, so that a translation is normally there by the
+/// time its passage is shown. Live streams without lookahead translate each
+/// passage as it arrives, using a rolling window of earlier passages as context.
+#[cfg(test)]
+fn translator_worker(t: translate::Translator, o_to: String, hub: web::Hub, jobs: Receiver<TranslationJob>) {
+    translator_worker_tracked(t, o_to, hub, jobs, Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX)));
+}
+
+fn translator_worker_tracked(
+    t: translate::Translator,
+    o_to: String,
+    hub: web::Hub,
+    jobs: Receiver<TranslationJob>,
+    tracked_service: Arc<std::sync::atomic::AtomicUsize>,
+) {
     use std::sync::atomic::AtomicUsize;
     use std::sync::Mutex;
 
-    let unit = |index: usize| {
-        let passage = engine.passage(index);
-        translate::Line { speaker: passage.speaker, text: passage.lines.join("\n") }
-    };
     let mut client = t.client.clone();
     let mut setups = translate::saves();
     let t = Arc::new(Mutex::new(t));
@@ -569,12 +750,13 @@ fn translator_worker(t: translate::Translator, o_to: String, engine: Arc<dyn Eng
     // (a passage the service will not translate) is sent again in halves,
     // which finds the passage at fault while the others get translated.
     let batch = Arc::new(AtomicUsize::new(LOOKAHEAD + 1));
-    // shown passages still waiting for their translation
-    let mut waiting: VecDeque<(u64, usize)> = VecDeque::new();
+    // shown passages still waiting for their translation: (seq, label, line)
+    let mut waiting: VecDeque<(u64, Option<usize>, translate::Line)> = VecDeque::new();
+    let mut history: VecDeque<String> = VecDeque::new();
     let mut newest = 0;
-    let mut latest = None;
+    let mut latest: Option<(translate::Line, Vec<String>, Vec<translate::Line>)> = None;
     // a passage the reader has asked to have translated anew
-    let mut redo: Option<usize> = None;
+    let mut redo: Option<translate::Line> = None;
     loop {
         // the reader has set translation up anew on the overlay: go by that from here on
         if setups != translate::saves() {
@@ -582,6 +764,8 @@ fn translator_worker(t: translate::Translator, o_to: String, engine: Arc<dyn Eng
             match translate::Client::new(&o_to, None, None) {
                 Ok(new) => {
                     eprintln!("translating with {} ({})", new.model, new.service.known().label);
+                    let idx = translate::SERVICES.iter().position(|k| k.service == new.service).unwrap_or(usize::MAX);
+                    tracked_service.store(idx, Ordering::Relaxed);
                     translate::set_at_work(new.service);
                     client = new;
                 }
@@ -590,9 +774,16 @@ fn translator_worker(t: translate::Translator, o_to: String, engine: Arc<dyn Eng
         }
         match jobs.recv_timeout(TICK) {
             Ok(job) => {
-                newest = job.0;
-                latest = Some(job.1);
-                waiting.push_back(job);
+                newest = job.seq;
+                let context = if !job.context.is_empty() { job.context } else { history.iter().cloned().collect() };
+                if history.back() != Some(&job.current.text) {
+                    history.push_back(job.current.text.clone());
+                    if history.len() > CONTEXT {
+                        history.pop_front();
+                    }
+                }
+                latest = Some((job.current.clone(), context, job.lookahead));
+                waiting.push_back((job.seq, job.label, job.current));
                 // when the reader is skipping ahead, only the newest passages matter
                 while waiting.len() > 4 {
                     waiting.pop_front();
@@ -601,22 +792,26 @@ fn translator_worker(t: translate::Translator, o_to: String, engine: Arc<dyn Eng
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        for (seq, index) in translate::redos() {
-            t.lock().unwrap().forget(&unit(index).text);
-            waiting.retain(|(s, _)| *s != seq);
-            waiting.push_back((seq, index));
-            redo = Some(index);
+        for (seq, line) in translate::redos() {
+            t.lock().unwrap().forget(&line.text);
+            let label = waiting.iter().find(|(s, _, _)| *s == seq).and_then(|(_, l, _)| *l);
+            waiting.retain(|(s, _, _)| *s != seq);
+            waiting.push_back((seq, label, line.clone()));
+            redo = Some(line);
         }
 
-        waiting.retain(|(seq, index)| {
-            let text = unit(*index).text;
+        waiting.retain(|(seq, label, line)| {
             let (translation, google) = {
                 let t = t.lock().unwrap();
-                let Some(translation) = t.cached(&text).cloned() else { return true };
-                (translation, t.by_google(&text))
+                let Some(translation) = t.cached(&line.text).cloned() else { return true };
+                (translation, t.by_google(&line.text))
             };
             // a translation that comes after its passage has scrolled by says which one it is for
-            let late = if *seq == newest { String::new() } else { format!("\x1b[2m#{index}\x1b[0m ") };
+            let late = match (*seq == newest, label) {
+                (true, _) => String::new(),
+                (false, Some(index)) => format!("\x1b[2m#{index}\x1b[0m "),
+                (false, None) => "\x1b[2m(earlier)\x1b[0m ".to_string(),
+            };
             println!("{late}\x1b[36m{translation}\x1b[0m");
             let _ = std::io::stdout().flush();
             let via = if google { "google" } else { client.service.known().id };
@@ -626,24 +821,31 @@ fn translator_worker(t: translate::Translator, o_to: String, engine: Arc<dyn Eng
 
         // a passage asked for anew goes alone and first; else top up from
         // the newest passage seen, whether or not it is still waiting
-        if redo.is_some_and(|index| t.lock().unwrap().cached(&unit(index).text).is_some()) {
+        if redo.as_ref().is_some_and(|line| t.lock().unwrap().cached(&line.text).is_some()) {
             redo = None;
         }
-        let Some(index) = redo.or(latest) else { continue };
-        let mut missing: Vec<translate::Line> = match redo {
-            Some(index) => vec![unit(index)],
+        let (mut missing, context, current) = match &redo {
+            Some(line) => {
+                let context = latest.as_ref().map(|(_, c, _)| c.clone()).unwrap_or_else(|| history.iter().cloned().collect());
+                (vec![line.clone()], context, line.clone())
+            }
             None => {
-                let t = t.lock().unwrap();
-                (index..engine.len().min(index + 1 + LOOKAHEAD)).map(unit).filter(|l| t.cached(&l.text).is_none()).collect()
+                let Some((current, context, lookahead)) = &latest else { continue };
+                let cached = t.lock().unwrap();
+                let missing: Vec<translate::Line> = std::iter::once(current)
+                    .chain(lookahead.iter())
+                    .filter(|l| cached.cached(&l.text).is_none())
+                    .cloned()
+                    .collect();
+                (missing, context.clone(), current.clone())
             }
         };
-        let urgent = waiting.iter().any(|(_, i)| *i == index);
+        let urgent = redo.is_some() || waiting.iter().any(|(_, _, l)| l.text == current.text);
         if missing.is_empty() || !(urgent || missing.len() > LOOKAHEAD / 2) || fetching.swap(true, Ordering::SeqCst) {
             continue;
         }
         missing.truncate(batch.load(Ordering::SeqCst));
-        let context: Vec<String> = (index.saturating_sub(CONTEXT)..index).map(|i| unit(i).text).collect();
-        let only = urgent.then(|| unit(index));
+        let only = urgent.then_some(current);
         let (client, t, fetching, batch, hub) = (client.clone(), t.clone(), fetching.clone(), batch.clone(), hub.clone());
         thread::spawn(move || {
             let result = match client.translate(&context, &missing) {
@@ -708,5 +910,138 @@ mod tests {
         assert_eq!(guarded(|| 1), Some(1));
         assert_eq!(guarded(|| -> u32 { panic!("expected") }), None);
         assert!(!GUARDED.get());
+    }
+
+    #[test]
+    fn tracker_shows_unanimous_passage_without_trusting_passive_copies() {
+        let mut tracker = Tracker::new(engines::Position {
+            cells: vec![engines::Cell { addr: 1, trusted: false }, engines::Cell { addr: 2, trusted: false }],
+        });
+        // Live cell (1) and save-state copy (2) stand on the same passage right after load.
+        assert_eq!(tracker.poll(|_| Some(100), false), Some(100));
+        assert!(!tracker.following(), "Passive copies must not become permanently trusted");
+        // Live cell advances twice; copy stays at 100.
+        assert_eq!(tracker.poll(|a| Some(if a == 1 { 101 } else { 100 }), false), None);
+        assert_eq!(tracker.poll(|a| Some(if a == 1 { 102 } else { 100 }), false), Some(102));
+        assert!(tracker.cells[0].cell.trusted && !tracker.cells[1].cell.trusted);
+        // Saving updates the copy cell to an unrelated/old passage: must be ignored.
+        assert_eq!(tracker.poll(|a| Some(if a == 1 { 102 } else { 55 }), false), None);
+    }
+
+    #[test]
+    fn tracker_retires_withdrawn_and_unmapped_cells_while_keeping_engine_jumps() {
+        let mut tracker = Tracker::new(engines::Position { cells: vec![engines::Cell { addr: 10, trusted: true }] });
+        assert_eq!(tracker.poll(|_| Some(300), false), Some(300));
+        // An engine-trusted VM jumping on a choice branch or load save emits at once.
+        assert_eq!(tracker.poll(|_| Some(40), false), Some(40));
+        // Relocation reports cell 10 is no longer the live slot, cell 20 is, and cell 30 was unmapped.
+        tracker.cells.push(Watch::new(engines::Cell { addr: 30, trusted: false }));
+        tracker.merge(
+            engines::Position { cells: vec![engines::Cell { addr: 10, trusted: false }, engines::Cell { addr: 20, trusted: true }] },
+            |addr| addr != 30,
+            false,
+        );
+        assert_eq!(tracker.cells.len(), 2);
+        assert!(!tracker.cells[0].cell.trusted && tracker.cells[1].cell.trusted);
+        assert_eq!(tracker.poll(|a| Some(if a == 10 { 999 } else { 41 }), false), Some(41));
+    }
+
+    #[test]
+    fn translator_worker_serves_live_streams_lookahead_and_retranslation_without_an_engine() {
+        use std::io::{BufRead, BufReader, Read};
+        use std::net::TcpListener;
+        use std::sync::Mutex;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let seen: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (recorded, quit) = (seen.clone(), stop.clone());
+        thread::spawn(move || {
+            let mut turn = 0usize;
+            while !quit.load(Ordering::Relaxed) {
+                let Ok((mut socket, _)) = listener.accept() else {
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                turn += 1;
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            length = v.trim().parse().unwrap();
+                        }
+                    }
+                }
+                let mut body = vec![0u8; length];
+                reader.read_exact(&mut body).unwrap();
+                let req: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let prompt: serde_json::Value = serde_json::from_str(req["messages"][1]["content"].as_str().unwrap()).unwrap();
+                recorded.lock().unwrap().push(prompt.clone());
+                let outs: Vec<String> = prompt["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| format!("vi-{turn}:{}", l["text"].as_str().unwrap()))
+                    .collect();
+                let reply = serde_json::json!({"choices": [{"message": {"content": serde_json::to_string(&outs).unwrap()}}]}).to_string();
+                let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            }
+        });
+
+        let cache = std::env::temp_dir().join(format!("vntext-tr-worker-{}.tsv", std::process::id()));
+        let _ = std::fs::remove_file(&cache);
+        let hub = web::Hub::default();
+        let events = hub.subscribe();
+        let (tx, rx) = mpsc::channel();
+        let translator = translate::Translator::local_for_test(base, cache.clone());
+        let handle = thread::spawn({
+            let hub = hub.clone();
+            move || translator_worker(translator, "vi".to_string(), hub, rx)
+        });
+
+        let next_translation = || -> serde_json::Value {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if let Ok(raw) = events.recv_timeout(Duration::from_millis(50)) {
+                    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                    if v["type"] == "translation" {
+                        return v;
+                    }
+                }
+            }
+            panic!("timed out waiting for translation event");
+        };
+
+        // 1. Live stream without an Engine: second line receives the first line as rolling context.
+        let first = translate::Line { speaker: Some("A".to_string()), text: "一".to_string() };
+        tx.send(TranslationJob { seq: 1, label: None, current: first.clone(), context: Vec::new(), lookahead: Vec::new() }).unwrap();
+        assert_eq!(next_translation()["tr"], "vi-1:一");
+
+        let second = translate::Line { speaker: None, text: "二".to_string() };
+        let third = translate::Line { speaker: None, text: "三".to_string() };
+        tx.send(TranslationJob { seq: 2, label: None, current: second, context: Vec::new(), lookahead: vec![third.clone()] }).unwrap();
+        assert_eq!(next_translation()["tr"], "vi-2:二");
+        assert_eq!(seen.lock().unwrap()[1]["previous_lines"], serde_json::json!(["一"]));
+
+        // 2. Lookahead pre-cached `third`, so showing `third` needs no extra HTTP request.
+        tx.send(TranslationJob { seq: 3, label: Some(2), current: third, context: vec!["一".to_string(), "二".to_string()], lookahead: Vec::new() }).unwrap();
+        assert_eq!(next_translation()["tr"], "vi-2:三");
+        assert_eq!(seen.lock().unwrap().len(), 2);
+
+        // 3. Retranslation works by Line alone, without any Engine reference.
+        translate::redo(1, first);
+        assert_eq!(next_translation()["tr"], "vi-3:一");
+
+        drop(tx);
+        stop.store(true, Ordering::Relaxed);
+        handle.join().unwrap();
+        let _ = std::fs::remove_file(&cache);
     }
 }

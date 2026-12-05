@@ -49,8 +49,8 @@ pub struct Script {
     by_wait: HashMap<u32, usize>,
     names: Vec<usize>,
     messages: Vec<usize>,
-    /// address of the cell that points at the script, inside the VM state
-    vm: u64,
+    /// addresses of cells that point at the script followed by its size
+    vms: Vec<u64>,
     /// the protagonist's family and given name (`\A` and `\B` in the text)
     family: String,
     given: String,
@@ -131,11 +131,12 @@ impl Script {
         }
         let by_start = shows.iter().enumerate().filter(|(_, s)| s.choices.is_empty()).map(|(i, s)| (s.start, i)).collect();
         let by_wait = shows.iter().enumerate().filter(|(_, s)| !s.choices.is_empty()).map(|(i, s)| (s.end, i)).collect();
-        Some(Script { version, data, shows, by_start, by_wait, names, messages, vm: 0, family: String::new(), given: String::new() })
+        Some(Script { version, data, shows, by_start, by_wait, names, messages, vms: Vec::new(), family: String::new(), given: String::new() })
     }
 
-    /// Looks for a loaded script: the signature, then a cell that points at
-    /// it and is followed by a plausible size.
+    /// Looks for a loaded script: the signature, then cells that point at
+    /// it and are followed by its size. Every such owner is kept so a
+    /// non-VM descriptor earlier in memory cannot hide the real VM block.
     fn find(p: &Proc) -> Option<Script> {
         let finder = memmem::Finder::new(SIGNATURE);
         let mut bases: Vec<u64> = Vec::new();
@@ -156,23 +157,51 @@ impl Script {
             }
         })
         .ok()?;
-        for (cell, base) in owners {
-            let mut size = [0u8; 4];
-            p.read(cell + 4, &mut size);
-            let size = u32::from_le_bytes(size) as usize;
-            if !(0x1_0000..=64 << 20).contains(&size) {
-                continue;
-            }
-            let mut data = vec![0u8; size];
-            if p.read(base, &mut data) != size {
-                continue;
-            }
-            if let Some(script) = Script::parse(data) {
-                let (family, given) = protagonist(p).unwrap_or_else(|| ("主人公".to_string(), "主人公".to_string()));
-                return Some(Script { vm: cell, family, given, ..script });
+        for base in bases {
+            let mut candidates: Vec<(u64, usize)> = owners
+                .iter()
+                .filter(|(_, b)| *b == base)
+                .filter_map(|(cell, _)| {
+                    let mut size = [0u8; 4];
+                    (p.read(cell + 4, &mut size) == 4).then_some((*cell, u32::from_le_bytes(size) as usize))
+                })
+                .filter(|(_, size)| (0x1_0000..=64 << 20).contains(size))
+                .collect();
+            let mut tried = Vec::new();
+            for (_, size) in candidates.clone() {
+                if tried.contains(&size) {
+                    continue;
+                }
+                tried.push(size);
+                let mut data = vec![0u8; size];
+                if p.read(base, &mut data) != size {
+                    continue;
+                }
+                if let Some(mut script) = Script::parse(data) {
+                    let (family, given) = protagonist(p).unwrap_or_else(|| ("主人公".to_string(), "主人公".to_string()));
+                    candidates.retain(|(_, s)| *s == size);
+                    candidates.sort_by_key(|(cell, _)| script.locate_in(p, *cell).is_empty());
+                    script.vms = candidates.into_iter().map(|(cell, _)| cell).collect();
+                    script.family = family;
+                    script.given = given;
+                    return Some(script);
+                }
             }
         }
         None
+    }
+
+    fn locate_in(&self, p: &Proc, vm: u64) -> Vec<Cell> {
+        let from = vm.saturating_sub(VM_BEFORE);
+        let mut block = vec![0u8; (VM_BEFORE + VM_AFTER) as usize];
+        let n = p.read(from, &mut block);
+        let cells: Vec<u32> = block[..n & !3].chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        // while a menu is up the counter stands past the menu instead
+        let menu = cells.iter().any(|value| self.by_wait.contains_key(value));
+        let found = cells.iter().enumerate().filter(|(_, value)| {
+            self.by_start.get(value).is_some_and(|i| menu || cells.contains(&self.shows[*i].end))
+        });
+        found.map(|(k, _)| Cell { addr: from + k as u64 * 4, trusted: true }).collect()
     }
 
     fn string(&self, at: usize) -> String {
@@ -228,31 +257,64 @@ impl Engine for Script {
     /// message: it holds the start of a "show message" instruction and the
     /// program counter next to it holds that instruction's end.
     fn locate(&self, p: &Proc, _thorough: bool) -> Position {
-        let from = self.vm - VM_BEFORE;
-        let mut block = vec![0u8; (VM_BEFORE + VM_AFTER) as usize];
-        let n = p.read(from, &mut block);
-        let cells: Vec<u32> = block[..n & !3].chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
-        // while a menu is up the counter stands past the menu instead
-        let menu = cells.iter().any(|value| self.by_wait.contains_key(value));
-        let found = cells.iter().enumerate().filter(|(_, value)| {
-            self.by_start.get(value).is_some_and(|i| menu || cells.contains(&self.shows[*i].end))
-        });
-        Position { cells: found.map(|(k, _)| Cell { addr: from + k as u64 * 4, trusted: true }).collect() }
+        let mut cells = Vec::new();
+        for vm in &self.vms {
+            for cell in self.locate_in(p, *vm) {
+                if !cells.iter().any(|c: &Cell| c.addr == cell.addr) {
+                    cells.push(cell);
+                }
+            }
+        }
+        Position { cells }
     }
 
     fn read(&self, p: &Proc, addr: u64) -> Option<usize> {
         // The cell keeps the last message while a menu is up; the menu is
-        // told by the program counter, which stands just past it.
-        let mut block = vec![0u8; (VM_BEFORE + VM_AFTER) as usize];
-        let n = p.read(self.vm - VM_BEFORE, &mut block);
-        let mut cells = block[..n & !3].chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap()));
-        if let Some(menu) = cells.find_map(|value| self.by_wait.get(&value)) {
-            return Some(*menu);
+        // told by the program counter in the same VM block, which stands just past it.
+        if let Some(vm) = self.vms.iter().copied().find(|vm| (vm.saturating_sub(VM_BEFORE)..vm + VM_AFTER).contains(&addr)) {
+            let mut block = vec![0u8; (VM_BEFORE + VM_AFTER) as usize];
+            let n = p.read(vm.saturating_sub(VM_BEFORE), &mut block);
+            let mut cells = block[..n & !3].chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap()));
+            if let Some(menu) = cells.find_map(|value| self.by_wait.get(&value)) {
+                return Some(*menu);
+            }
         }
         let mut cell = [0u8; 4];
         if p.read(addr, &mut cell) != 4 {
             return None;
         }
         self.by_start.get(&u32::from_le_bytes(cell)).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoy_owner_does_not_hide_real_vm_block() {
+        let decoy = vec![0u32; 256];
+        let mut live = vec![0u32; 256];
+        live[24] = 0x100;
+        live[25] = 0x10A;
+        let script = Script {
+            version: "BSXScript 3.3".to_string(),
+            data: Vec::new(),
+            shows: vec![Show { start: 0x100, end: 0x10A, message: 0, speaker: None, choices: Vec::new() }, Show { start: 0x200, end: 0x220, message: 0, speaker: None, choices: vec![0] }],
+            by_start: HashMap::from([(0x100, 0)]),
+            by_wait: HashMap::from([(0x220, 1)]),
+            names: Vec::new(),
+            messages: Vec::new(),
+            vms: vec![decoy.as_ptr() as u64 + VM_BEFORE, live.as_ptr() as u64 + VM_BEFORE],
+            family: String::new(),
+            given: String::new(),
+        };
+        let p = Proc::open(std::process::id()).unwrap();
+        let found = script.locate(&p, false);
+        assert_eq!(found.cells.len(), 1);
+        assert_eq!(found.cells[0].addr, live.as_ptr() as u64 + 24 * 4);
+        assert_eq!(script.read(&p, found.cells[0].addr), Some(0));
+        live[26] = 0x220;
+        assert_eq!(script.read(&p, found.cells[0].addr), Some(1));
     }
 }

@@ -125,12 +125,11 @@ impl Engine for Game {
 
     /// Finds the interpreter's record, while it stands on a page. The game
     /// keeps a copy of it with the state it would save, which is the same
-    /// as the live one right after a load and falls behind from then on. So
-    /// what is found is trusted when it all stands on the same page, and
-    /// otherwise left to prove itself by moving.
+    /// as the live one right after a load and falls behind from then on.
+    /// A single record is trusted outright; when copies exist, `follow`
+    /// shows their shared page once and waits to see which one moves.
     fn locate(&self, p: &Proc, _thorough: bool) -> Position {
         let mut cells = Vec::new();
-        let mut pages = Vec::new();
         let _ = p.scan(false, |base, data, limit, _| {
             // the record sits inside a packed structure, at any address
             for at in 0..limit.min(data.len().saturating_sub(RECORD)) {
@@ -139,14 +138,13 @@ impl Engine for Game {
                 if id == 0 || id >= self.scripts.len() {
                     continue;
                 }
-                if let Some(page) = self.shown(&data[at..at + RECORD]) {
+                if self.shown(&data[at..at + RECORD]).is_some() {
                     cells.push(Cell { addr: base + at as u64, trusted: false });
-                    pages.push(page);
                 }
             }
         });
-        if pages.windows(2).all(|pair| pair[0] == pair[1]) {
-            cells.iter_mut().for_each(|cell| cell.trusted = true);
+        if let [only] = cells.as_mut_slice() {
+            only.trusted = true;
         }
         Position { cells }
     }

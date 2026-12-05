@@ -114,14 +114,14 @@ impl Twister {
 /// A file name of the index, each letter shifted back along a reversed alphabet.
 fn decipher_name(name: &[u8], key: u32) -> String {
     const ALPHABET: &[u8] = b"zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA";
-    let mut k = (key >> 24).wrapping_add(key >> 16).wrapping_add(key >> 8).wrapping_add(key) as u8 as usize;
+    let start = (key >> 24).wrapping_add(key >> 16).wrapping_add(key >> 8).wrapping_add(key) as u8 as usize;
     let mut out = Vec::new();
-    for b in name.iter().take_while(|b| **b != 0) {
+    for (step, b) in name.iter().take_while(|b| **b != 0).enumerate() {
+        let k = start + step;
         out.push(match ALPHABET.iter().position(|a| a == b) {
             Some(j) => ALPHABET[0x33 - (j + 0x34 - k % 0x34) % 0x34],
             None => *b,
         });
-        k += 1;
     }
     encoding_rs::SHIFT_JIS.decode(&out).0.into_owned()
 }

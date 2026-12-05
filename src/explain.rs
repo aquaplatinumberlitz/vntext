@@ -53,6 +53,8 @@ pub fn explain(raw: &str) -> Explained {
         ("Dịch vụ dịch không có model đang ghi trong thiết lập (có thể model đã bị gỡ). Mở tab Dịch, chọn model khác bằng nút Danh sách; với Gemini, để trống ô model thì tool tự chọn Flash-Lite mới nhất.", Some(Action::Translate))
     } else if has(&["no key", "needs its api key", "name a model", "chưa có api key"]) {
         ("Dịch vụ dịch đã chọn chưa có key hoặc chưa ghi tên model. Thiết lập ở tab Dịch.", Some(Action::Translate))
+    } else if has(&["cannot download meiki."]) {
+        ("Chưa tải được bộ model OCR offline (~44 MB cho lần dùng đầu tiên). Kiểm tra kết nối mạng rồi bật lại OCR; tải xong một lần là về sau chạy hoàn toàn offline.", None)
     } else if has(&["timed out", "timeout", "dns", "connection", "network", "error sending request", "unreachable", "resolve"]) && !has(&["127.0.0.1:19633", "yomitan"]) {
         ("Không nối được mạng, hoặc dịch vụ không trả lời kịp. Kiểm tra kết nối rồi thử lại; tool sẽ tự thử lại.", None)
     } else if has(&["yomitan", "127.0.0.1:19633"]) {
@@ -114,6 +116,8 @@ mod tests {
             assert_eq!(action, None, "{raw}");
             assert!(text.contains("mạng") && !text.contains("HTTP"), "{raw}");
         }
+        let meiki = said("OCR: cannot download meiki.text.detect.v0.1.960x544.onnx: dns error");
+        assert!(meiki.0.is_none() && meiki.1.contains("OCR offline"));
     }
 
     #[test]

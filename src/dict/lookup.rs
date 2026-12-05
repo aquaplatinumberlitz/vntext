@@ -45,23 +45,39 @@ pub fn source() -> Source {
 pub fn set_source(source: Source) {
     let id = Source::ALL.iter().find(|s| s.0 == source).unwrap().1;
     let file = source_file();
-    let _ = std::fs::create_dir_all(file.parent().unwrap());
-    if let Err(e) = std::fs::write(&file, format!("{:#}\n", json!({"source": id}))) {
+    if let Err(e) = ocr::write_atomic(&file, format!("{:#}\n", json!({"source": id})).as_bytes(), false) {
         eprintln!("cannot save where words are looked up to {}: {e}", file.display());
     }
 }
 
 /// Looks up the word that `text` starts with.
+#[allow(dead_code)]
 pub fn find(text: &str) -> Result<Found, Trouble> {
-    let own = || -> Result<Found, Trouble> {
-        let store = Store::open().map_err(Trouble::Store)?;
-        search(&store, text).map_err(Trouble::Store)
+    find_with(&mut None, text)
+}
+
+fn open_store(cached: &mut Option<Store>) -> Result<&Store, String> {
+    if cached.is_none() {
+        *cached = Some(Store::open()?);
+    }
+    Ok(cached.as_ref().unwrap())
+}
+
+/// Looks up the word that `text` starts with, reusing `cached` across calls
+/// so hover motion does not reopen the database on every character.
+pub fn find_with(cached: &mut Option<Store>, text: &str) -> Result<Found, Trouble> {
+    let own = |cached: &mut Option<Store>| -> Result<Found, Trouble> {
+        let result = open_store(cached).and_then(|s| search(s, text));
+        if result.is_err() {
+            *cached = None;
+        }
+        result.map_err(Trouble::Store)
     };
     match source() {
-        Source::Tool => own(),
+        Source::Tool => own(cached),
         Source::Yomitan => yomitan::lookup(text).map_err(Trouble::Yomitan),
-        Source::Auto => match Store::open() {
-            Ok(store) if store.ready() => search(&store, text).map_err(Trouble::Store),
+        Source::Auto => match open_store(cached) {
+            Ok(s) if s.ready() => search(s, text).inspect_err(|_| *cached = None).map_err(Trouble::Store),
             _ => yomitan::lookup(text).map_err(|_| Trouble::NoDictionary),
         },
     }
@@ -73,13 +89,21 @@ pub fn find(text: &str) -> Result<Found, Trouble> {
 pub fn search(store: &Store, text: &str) -> Result<Found, String> {
     // a hit, by the stretch of text it was found for and the inflections undone to find it
     let mut hits: Vec<(usize, usize, Hit)> = Vec::new();
+    let mut queried: HashMap<String, Vec<Hit>> = HashMap::new();
     let ends = text.char_indices().map(|(at, c)| at + c.len_utf8());
     for end in ends {
         for candidate in dict::candidates(&text[..end]) {
-            for hit in store.find(&candidate.text)? {
+            let found = match queried.get(&candidate.text) {
+                Some(found) => found,
+                None => {
+                    let rows = store.find(&candidate.text)?;
+                    queried.entry(candidate.text.clone()).or_insert(rows)
+                }
+            };
+            for hit in found {
                 // an entry only counts for what its kind of word allows it to come from
                 if candidate.listed_as(&hit.term.rules) {
-                    hits.push((end, candidate.rules.len(), hit));
+                    hits.push((end, candidate.rules.len(), hit.clone()));
                 }
             }
         }

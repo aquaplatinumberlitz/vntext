@@ -102,15 +102,15 @@ pub fn saves() -> u64 {
 }
 
 /// Passages the reader has asked to have translated anew, by the number of
-/// the message they were shown in and their place in the script.
-static REDO: Mutex<Vec<(u64, usize)>> = Mutex::new(Vec::new());
+/// the message they were shown in and what was said.
+static REDO: Mutex<Vec<(u64, Line)>> = Mutex::new(Vec::new());
 
-pub fn redo(seq: u64, index: usize) {
-    REDO.lock().unwrap().push((seq, index));
+pub fn redo(seq: u64, line: Line) {
+    REDO.lock().unwrap().push((seq, line));
 }
 
 /// The passages asked to be translated anew since the last call.
-pub fn redos() -> Vec<(u64, usize)> {
+pub fn redos() -> Vec<(u64, Line)> {
     std::mem::take(&mut *REDO.lock().unwrap())
 }
 
@@ -181,14 +181,10 @@ pub fn choose(service: Service) -> Result<(), String> {
     write_setups(&all).map_err(|e| format!("Không lưu được lựa chọn: {e}"))
 }
 
-/// Writes the file of setups, which only its owner can read since it holds
-/// keys, and lets those who translate know.
+/// Writes the file of setups atomically, readable only by its owner since
+/// it holds keys, and lets those who translate know.
 fn write_setups(all: &Value) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = setups_file();
-    fs::create_dir_all(file.parent().unwrap())?;
-    let _ = fs::remove_file(&file);
-    OpenOptions::new().write(true).create_new(true).mode(0o600).open(&file)?.write_all(format!("{all:#}\n").as_bytes())?;
+    crate::ocr::write_atomic(&setups_file(), format!("{all:#}\n").as_bytes(), true)?;
     SAVED.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
@@ -238,6 +234,7 @@ fn model_names(reply: &Value) -> Vec<String> {
     names
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub speaker: Option<String>,
     pub text: String,
@@ -324,6 +321,12 @@ impl Translator {
 
     pub fn cached(&self, text: &str) -> Option<&String> {
         self.cache.get(text)
+    }
+
+    #[cfg(test)]
+    pub fn local_for_test(base: String, cache_path: PathBuf) -> Translator {
+        let client = Client { service: Service::Local, key: String::new(), model: "mock".to_string(), base, language: "Vietnamese".to_string(), code: "vi".to_string() };
+        Translator { client, cache: HashMap::new(), cache_path, google: HashSet::new() }
     }
 
     pub fn by_google(&self, text: &str) -> bool {

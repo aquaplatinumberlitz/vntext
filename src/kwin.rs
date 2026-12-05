@@ -410,8 +410,8 @@ impl Kwin {
         let shot = capture(&self.conn, Some(id));
         *self.refused.lock().unwrap() = shot.as_ref().err().cloned();
         let shot = shot.ok()?;
-        let (grey, width, height) = grey(&shot, region)?;
-        Some(Picture::from_grey(&grey, width, height))
+        let (bgr, width, height) = bgr(&shot, region)?;
+        Some(Picture::from_bgr(bgr, width, height))
     }
 }
 
@@ -419,9 +419,9 @@ impl Kwin {
 /// is more than a part of an X11 window: the reader asks less often.
 pub const INTERVAL: Duration = Duration::from_millis(300);
 
-/// The region of a picture as 256 greys, and its size. `None` for a format
-/// that is not known or a picture that is not as large as it says.
-pub fn grey(shot: &Shot, region: Region) -> Option<(Vec<u8>, usize, usize)> {
+/// The region of a picture as blue, green and red bytes, and its size. `None`
+/// for a format that is not known or a picture smaller than it says.
+pub fn bgr(shot: &Shot, region: Region) -> Option<(Vec<u8>, usize, usize)> {
     // QImage formats of four bytes a pixel: blue, green, red and alpha (or unused) in that
     // order as little-endian words, or red, green, blue and alpha in memory order
     const BGRA: [u32; 3] = [4, 5, 6];
@@ -442,11 +442,20 @@ pub fn grey(shot: &Shot, region: Region) -> Option<(Vec<u8>, usize, usize)> {
     if width == 0 || height == 0 {
         return None;
     }
-    let mut out = Vec::with_capacity(width * height);
+    let mut out = Vec::with_capacity(width * height * 3);
     for row in top..top + height {
         let line = &shot.data[row * shot.stride + left * 4..row * shot.stride + (left + width) * 4];
-        out.extend(line.chunks_exact(4).map(|p| ((p[red] as u32 * 77 + p[1] as u32 * 150 + p[blue] as u32 * 29) >> 8) as u8));
+        for p in line.chunks_exact(4) {
+            out.extend_from_slice(&[p[blue], p[1], p[red]]);
+        }
     }
+    Some((out, width, height))
+}
+
+#[cfg(test)]
+pub fn grey(shot: &Shot, region: Region) -> Option<(Vec<u8>, usize, usize)> {
+    let (bgr, width, height) = bgr(shot, region)?;
+    let out = bgr.chunks_exact(3).map(|p| ((p[2] as u32 * 77 + p[1] as u32 * 150 + p[0] as u32 * 29) >> 8) as u8).collect();
     Some((out, width, height))
 }
 

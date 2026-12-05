@@ -139,8 +139,7 @@ fn save_options(game: &str, options: &Options) {
     let mut games = saved_games();
     games[game] = options.to_json();
     let file = games_file();
-    let _ = std::fs::create_dir_all(file.parent().unwrap());
-    if let Err(e) = std::fs::write(&file, format!("{games:#}\n")) {
+    if let Err(e) = ocr::write_atomic(&file, format!("{games:#}\n").as_bytes(), false) {
         eprintln!("cannot save the options of the game to {}: {e}", file.display());
     }
 }
@@ -518,8 +517,8 @@ impl Launcher {
         let (text, note) = match &kind {
             Kind::Profile(_) => ("Hiện phụ đề", Some("Trích text trực tiếp từ game. Sau khi bắt đầu, quay lại cửa sổ game để thấy dải phụ đề.")),
             Kind::Looking => ("Đang nhận engine…", None),
-            Kind::Failed(error) if error == DENIED => ("Hiện phụ đề bằng OCR", Some("Chưa có quyền trích text trực tiếp. Mở Chi tiết kiểm tra để cấp quyền, hoặc dùng OCR bằng key Gemini.")),
-            _ => ("Hiện phụ đề bằng OCR", Some("Vào đoạn thoại rồi thử Nhận diện lại nếu game vừa nạp. OCR cần key Gemini và khoanh khung thoại; tool tự nhận diện lại sau mỗi 30 giây.")),
+            Kind::Failed(error) if error == DENIED => ("Hiện phụ đề bằng OCR", Some("Chưa có quyền trích text trực tiếp. Mở Chi tiết kiểm tra để cấp quyền, hoặc đọc khung thoại bằng OCR offline.")),
+            _ => ("Hiện phụ đề bằng OCR", Some("Vào đoạn thoại rồi thử Nhận diện lại nếu game vừa nạp. Lần đầu dùng OCR sẽ hỏi khoanh khung thoại (mặc định chạy MeikiOCR offline, không cần key); tool tự nhận diện lại sau mỗi 30 giây.")),
         };
         self.start.set_label(text);
         self.start.set_sensitive(kind != Kind::Looking);

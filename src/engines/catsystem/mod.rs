@@ -138,7 +138,7 @@ impl Game {
     /// Whether the slot before the record at `addr` holds the scene it names:
     /// what tells the live record from copies of it.
     fn loaded(p: &Proc, addr: u64, scene: &Scene) -> bool {
-        let header = (|| read_u32(p, read_u32(p, read_u32(p, addr - 4)?)? + HEADER))();
+        let header = (|| read_u32(p, read_u32(p, read_u32(p, addr.checked_sub(4)?)?)? + HEADER))();
         let mut held = [0u8; 16];
         header.is_some_and(|h| p.read(h, &mut held) == held.len() && held == scene.header)
     }
@@ -147,7 +147,7 @@ impl Game {
     fn looks_like_node(&self, node: &[u8]) -> Option<u32> {
         let key = u32_at(node, KEY);
         let (len, capacity) = (u32_at(node, LENGTH) as usize, u32_at(node, CAPACITY) as usize);
-        let links = (0..3).all(|k| u32_at(node, k * 4) % 4 == 0 && u32_at(node, k * 4) >= 0x1_0000);
+        let links = (0..3).all(|k| u32_at(node, k * 4).is_multiple_of(4) && u32_at(node, k * 4) >= 0x1_0000);
         let shape = node[IS_HEAD] == 0 && node[IS_HEAD - 1] <= 1 && len <= capacity && (15..0x1000).contains(&capacity);
         let ends = || capacity > 15 || node[STRING + len] == 0;
         (links && shape && ends() && self.used.binary_search(&key).is_ok()).then_some(key)

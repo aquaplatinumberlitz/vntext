@@ -3,20 +3,14 @@
 Đọc tiếng Nhật từ visual novel trên Linux, hiện phụ đề/dịch, tra từ và
 phát giọng A.I.VOICE2 ngay trên dải nổi.
 
-**Mới cài A.I.VOICE2 + Anki + vntext? → [Bắt đầu A–Z tại đây](https://github.com/aquaplatinumberlitz/aivoice2-anki/blob/main/docs/QUICKSTART_VI.md).**
-Bộ cài Anki đã kèm backend mới. Bạn không cần build aivoice2api hoặc tạo
-thêm service cho vntext. vntext cũng dùng độc lập nếu không cần TTS.
+## Cài và dùng nhanh
 
-## Cài và dùng
+1. **[Cài vntext](docs/INSTALL_VI.md):** gói hệ thống Linux/Wayland, Rust, build một lần và thêm vào menu.
+2. Mở game tới câu thoại → mở `vntext` → chọn game → **Hiện phụ đề** (game chưa có profile sẽ đọc bằng **MeikiOCR offline**, không cần API key).
+3. **Muốn lồng tiếng A.I.VOICE2 (+ Anki):** làm theo [Quickstart A–Z](https://github.com/aquaplatinumberlitz/aivoice2-anki/blob/main/docs/QUICKSTART_VI.md) *(repo private — dành cho người có gói bàn giao)*. Sau khi bật dịch vụ, `vntext` tự nhận cổng kết nối; chỉ cần mở tab **Giọng đọc** → chọn giọng → **Nghe thử**.
 
-1. [Cài vntext](docs/INSTALL_VI.md): Linux/Wayland, gói hệ thống, Rust, build và menu.
-2. Bạn mở game tới câu thoại → mở vntext → chọn game → **Hiện phụ đề**.
-3. Muốn nghe A.I.VOICE2: nhập URL backend trong **Giọng đọc → Kết nối nâng cao**,
-   **Làm mới giọng**, chọn giọng → **Nghe thử**.
-
-vntext hiện cần build từ source; chưa có gói binary cho newbie. Overlay
-cần Wayland có layer-shell (KDE Plasma/Sway/Hyprland). Hướng dẫn cài ghi rõ
-phiên bản GTK và các trường hợp distro không đáp ứng.
+`vntext` dùng hoàn toàn độc lập nếu không cần TTS. Dải nổi cần Wayland hỗ trợ
+`layer-shell` (KDE Plasma, Sway, Hyprland).
 
 ## Đọc tiếp theo việc cần làm
 
@@ -24,7 +18,7 @@ phiên bản GTK và các trường hợp distro không đáp ứng.
 |---|---|
 | Dải nổi, dịch, tra từ, OCR, lệnh và game đã hỗ trợ | [Hướng dẫn sử dụng](docs/USER_GUIDE_VI.md) |
 | Giọng đọc, tự đọc, cache và xử lý lỗi TTS | [Client TTS](docs/TTS_CLIENT_VI.md) |
-| Hiểu source, sửa profile hoặc thêm engine | [Phát triển](docs/DEVELOPMENT_VI.md), [ghi chú engine](docs/engines.md) |
+| Hiểu source, sửa profile, thêm engine hoặc port Windows | [Phát triển](docs/DEVELOPMENT_VI.md), [ghi chú engine](docs/engines.md) |
 | Kiến trúc ba repo và trách nhiệm | [Kiến trúc](docs/ARCHITECTURE_VI.md) |
 | Tìm mọi tài liệu và hồ sơ UI/TTS cũ | [Chỉ mục](docs/README.md) |
 
@@ -32,13 +26,15 @@ phiên bản GTK và các trường hợp distro không đáp ứng.
 
 | Repo | Dùng khi nào |
 |---|---|
-| [aivoice2-anki](https://github.com/aquaplatinumberlitz/aivoice2-anki) | Tải bộ cài backend + addon; nhận MSI/Lang/Voice riêng từ bên bàn giao |
-| [aivoice2api](https://github.com/aquaplatinumberlitz/aivoice2api) | Dev sửa/build backend hoặc tra API; người cài thường không cần clone |
-| vntext | Build client này, chọn game và phát câu Nhật qua cùng backend |
+| `vntext` (repo này, public) | Build client đọc game/OCR, dịch, tra từ và phát câu Nhật |
+| [aivoice2-anki](https://github.com/aquaplatinumberlitz/aivoice2-anki) *(private)* | Bộ cài backend A.I.VOICE2 + quản lý giọng + addon Anki (MSI/Lang/Voice nhận riêng) |
+| [aivoice2api](https://github.com/aquaplatinumberlitz/aivoice2api) *(private)* | Source backend HTTP/worker Wine cho dev; người dùng chỉ cài không cần clone |
 
-Backend/Anki là repo private; nếu link 404 cần quyền đọc hoặc gói được bàn
-giao trực tiếp. Code vntext không kèm voicebank hoặc engine A.I.VOICE2.
+Nếu mở link sang hai repo private gặp 404, bạn cần quyền đọc GitHub hoặc dùng
+trực tiếp gói `.tar.gz` đã nhận từ bên bàn giao. `vntext` không kèm engine hay
+voicebank A.I.VOICE2.
 
-Cấu hình và cache nằm ngoài repo ở ~/.config/vntext, ~/.cache/vntext và
-~/.local/share/vntext. Không đưa thoại game, key dịch hoặc dữ liệu cá nhân
-vào commit/báo cáo hỗ trợ. Khi phát triển, đọc [quy tắc làm việc](docs/PLAN.md).
+Cấu hình và cache lưu ở `~/.config/vntext`, `~/.cache/vntext` và
+`~/.local/share/vntext`. Khi sửa code hoặc test, đọc trước [quy tắc làm việc](docs/PLAN.md).
+
+Tác giả: opus 5.5 & gemini carbon.

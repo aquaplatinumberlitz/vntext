@@ -45,6 +45,9 @@ pub struct Env {
     pub yomitan: bool,
     /// the services that have a key
     pub keys: Vec<&'static str>,
+    pub pw_play: bool,
+    /// a voice has been chosen in `tts.json`
+    pub tts: bool,
 }
 
 impl Check {
@@ -110,7 +113,26 @@ pub fn checks(env: &Env) -> Vec<Check> {
         None => {}
     }
     all.extend([copy, lookup, translating]);
+    let speech = if env.pw_play {
+        Check::new("Giọng đọc (pw-play)", true, "Có pw-play để phát giọng đọc A.I.VOICE2 qua PipeWire.", "")
+    } else {
+        Check::new(
+            "Giọng đọc (pw-play)",
+            !env.tts,
+            if env.tts {
+                "Đã chọn giọng đọc A.I.VOICE2 nhưng thiếu pw-play nên không phát được tiếng."
+            } else {
+                "Chưa có pw-play (chỉ cần nếu dùng giọng đọc A.I.VOICE2)."
+            },
+            "Cài gói pipewire-audio (Arch: sudo pacman -S pipewire-audio) hoặc pipewire-bin (Debian/Ubuntu: sudo apt install pipewire-bin).",
+        )
+    };
+    all.push(speech);
     all
+}
+
+fn tts_configured(saved: &serde_json::Value) -> bool {
+    saved["games"].as_object().is_some_and(|games| games.values().any(|g| g["voice"].as_str().is_some_and(|v| !v.trim().is_empty())))
 }
 
 /// Finds out about this machine. `layer_shell` is the toolkit's answer, which
@@ -118,6 +140,8 @@ pub fn checks(env: &Env) -> Vec<Check> {
 pub fn gather(layer_shell: bool) -> Env {
     let keys = translate::SERVICES.iter().filter(|k| k.service.keyed() && !translate::setup(k.service).key.is_empty()).map(|k| k.label).collect();
     let wayland = wine_on_wayland();
+    let tts_file = crate::ocr::config_dir("XDG_CONFIG_HOME", ".config").join("tts.json");
+    let tts = std::fs::read(tts_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).is_some_and(|v| tts_configured(&v));
     Env {
         session: std::env::var("XDG_SESSION_TYPE").ok(),
         desktop: std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
@@ -131,6 +155,8 @@ pub fn gather(layer_shell: bool) -> Env {
         dictionaries: Store::open().is_ok_and(|store| store.ready()),
         yomitan: yomitan::lookup("あ").is_ok(),
         keys,
+        pw_play: on_path("pw-play"),
+        tts,
     }
 }
 
@@ -187,7 +213,7 @@ mod tests {
     use super::*;
 
     fn fine() -> Env {
-        Env { session: Some("wayland".to_string()), desktop: "KDE".to_string(), layer_shell: true, x_server: true, ptrace: Some("0\n".to_string()), wayland_game: false, wayland_pids: Vec::new(), pictures: None, wl_copy: true, dictionaries: true, yomitan: false, keys: Vec::new() }
+        Env { session: Some("wayland".to_string()), desktop: "KDE".to_string(), layer_shell: true, x_server: true, ptrace: Some("0\n".to_string()), wayland_game: false, wayland_pids: Vec::new(), pictures: None, wl_copy: true, dictionaries: true, yomitan: false, keys: Vec::new(), pw_play: true, tts: false }
     }
 
     fn failing(env: &Env) -> Vec<&'static str> {
@@ -266,5 +292,14 @@ mod tests {
     fn programs_on_the_path() {
         assert!(on_path("sh"));
         assert!(!on_path("no-such-program-vntext"));
+    }
+
+    #[test]
+    fn pw_play_matters_only_when_tts_is_configured() {
+        assert!(failing(&Env { pw_play: false, tts: false, ..fine() }).is_empty());
+        assert_eq!(failing(&Env { pw_play: false, tts: true, ..fine() }), ["Giọng đọc (pw-play)"]);
+        assert!(failing(&Env { pw_play: true, tts: true, ..fine() }).is_empty());
+        assert!(tts_configured(&serde_json::json!({"games": {"game.exe": {"voice": "v"}}})));
+        assert!(!tts_configured(&serde_json::json!({"games": {"game.exe": {"voice": ""}}})));
     }
 }

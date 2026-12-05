@@ -24,8 +24,9 @@ src/
     <tên>/text.rs    Định dạng gói, script và text của engine đó
                      (age, ark, bishop, catsystem, escude, liar, med, ninetail, shin, spt, yuris)
 
-  ocr.rs             Đọc khung thoại từ ảnh chụp qua Gemini
-  screen.rs          Hỏi desktop về cửa sổ game: bản X11, bản KWin, bản ghép; nén ảnh
+  ocr.rs             Đọc khung thoại từ ảnh chụp (MeikiOCR offline mặc định, hoặc Gemini Vision)
+  meiki.rs           Nhận diện chữ Nhật offline bằng MeikiOCR qua ONNX Runtime (tự tải model, lọc furigana)
+  screen.rs          Hỏi desktop về cửa sổ game: bản X11, bản KWin, bản ghép; giữ BGR gốc và nén PNG
   kwin.rs            Backend KWin: script báo vị trí và focus, chụp qua ScreenShot2
 
   overlay.rs         Dải nổi, cụm nút, popup tra từ và hộp thiết lập (GTK4, layer-shell)
@@ -46,19 +47,23 @@ src/
   page.html          Trang đọc cho trình duyệt
 tools/
   yomitan-dump.mjs   Xuất luật của Yomitan ra japanese.json và vectors.json
+  uiux-smoke.py      Kiểm thử tự động dải nổi/launcher trên phiên KWin ảo cô lập
 docs/
   README.md          Chỉ mục tài liệu hiện hành và hồ sơ lịch sử
-  ARCHITECTURE_VI.md  Ranh giới ba repo và source của vntext
-  TTS_CLIENT_VI.md    Kết nối TTS, phát/cache/lookahead và test client
+  INSTALL_VI.md      Hướng dẫn cài đặt từ source cho người dùng Linux
+  USER_GUIDE_VI.md   Hướng dẫn sử dụng, lệnh CLI và danh sách game đã hỗ trợ
+  DEVELOPMENT_VI.md  Cấu trúc dự án, hướng dẫn thêm engine và ghi chú port Windows
+  ARCHITECTURE_VI.md Ranh giới ba repo và source của vntext
+  TTS_CLIENT_VI.md   Kết nối TTS, phát/cache/lookahead và test client
   engines.md         Ghi chú kỹ thuật từng engine
-  PLAN.md            Kế hoạch đã dùng để làm phần giao diện cho người mới
+  PLAN.md            Quy tắc làm việc (mục 1–3) và hồ sơ kế hoạch ban đầu
 ```
 
 Tool gồm ba tầng, chỉ tầng giữa phụ thuộc engine:
 
 1. **Đọc bộ nhớ** (`mem.rs`). Liệt kê vùng nhớ từ `/proc/<pid>/maps`, đọc qua `/proc/<pid>/mem`, chỉ đọc trang đang có trong RAM và khử các vùng trùng nhau. Tốc độ quét khoảng 1 GB/giây.
 2. **Tìm ra câu đang hiển thị** (`engines/`, hoặc `ocr.rs` cho game chưa có profile). Một profile đọc toàn bộ script của game thành danh sách đoạn thoại, rồi tìm trong bộ nhớ ô mà engine dùng để giữ vị trí đang đọc. Vòng đọc trong `main.rs` đọc ô đó mỗi 50 ms; ô trỏ sang đoạn khác thì đoạn mới được phát đi.
-3. **Đưa text ra.** Mỗi đoạn được đẩy vào `Hub` (`web.rs`) dưới dạng sự kiện (`message`, `translation`, `notice`). Dải nổi, trang web và luồng dịch đều nghe từ đó, nên thêm một engine không phải sửa phần hiển thị.
+3. **Đưa text ra** (`Pipeline` trong `main.rs` và `Hub` trong `web.rs`). Luồng dịch (`translator_worker`) tách rời khỏi `Engine`: nhận câu hiện tại cùng ngữ cảnh/lookahead tuỳ chọn (nếu nguồn trích không có kịch bản tĩnh thì tự giữ cửa sổ ngữ cảnh trượt), nên cả profile engine, `vntext watch --overlay --translate` lẫn các kiểu trích live-text/hook sau này đều dùng chung toàn bộ nguồn dịch, cache, dịch lại, dải nổi, trang web và TTS.
 
 Cách từng engine cất script và giữ vị trí đọc được ghi ở [docs/engines.md](engines.md).
 
@@ -201,4 +206,44 @@ Trong `src/engines/mod.rs`, thêm `pub mod <tên>;` và thêm `<tên>::detect` v
 3. Viết test cho phần giải mã trong `text.rs`, với dữ liệu tự dựng (đừng chép text của game vào repo).
 4. Thêm game vào bảng [Game đã hỗ trợ](USER_GUIDE_VI.md#game-đã-hỗ-trợ), và ghi cách engine cất script và giữ vị trí vào [docs/engines.md](engines.md): đó là thứ người sau cần nhất khi một bản game mới làm profile hỏng.
 
-Trong lúc chưa có profile, game vẫn chơi được bằng OCR, hoặc bằng Textractor chạy trong cùng prefix Wine.
+Trong lúc chưa có profile, game vẫn chơi được bằng OCR (MeikiOCR offline mặc định), hoặc bằng Textractor chạy trong cùng prefix Wine.
+
+## Port sang Windows (tham khảo)
+
+> **Chưa được thực hiện.** Mục này là bản phác thảo kỹ thuật dựa trên việc đọc code để ai muốn port có điểm xuất phát; hiện tool chỉ chạy trên Linux.
+
+Port khả thi. Lõi của tool (các engine, dịch, từ điển, OCR) gần như không phụ thuộc hệ điều hành; phần phải làm lại là lớp đọc bộ nhớ và giao diện.
+
+### Phần dùng lại được
+
+- Mọi `engines/*/text.rs` chỉ xử lý byte (archive, giải mã, parse bytecode), chạy nguyên trên Windows.
+- Các `engines/*/mod.rs` chỉ chạm hệ điều hành qua bốn hàm của `mem::Proc`: `read`, `scan`/`scan_where`, `game_dirs`, `game_file(s)`. Cài lại `Proc` là đủ cho cả 11 engine.
+- Dùng lại nguyên: `meiki.rs`, `dict/`, `yomitan.rs`, `translate.rs`, `web.rs`, `text.rs`, và các crate `ort`, `rusqlite`, `ureq`, `serde_json`, `encoding_rs`.
+- Hai chỗ dùng `std::os::unix::fs::FileExt` (`engines/age/text.rs`, `engines/yuris/mod.rs`) đổi sang `std::os::windows::fs::FileExt::seek_read`.
+
+### Phần phải viết lại
+
+| Phần | Linux hiện tại | Windows |
+|---|---|---|
+| `mem.rs` | `/proc/<pid>/{maps,mem,pagemap}` | `OpenProcess`, `VirtualQueryEx` thay cho `maps`, `ReadProcessMemory` thay cho `mem` |
+| Quyền đọc (`doctor.rs`) | `kernel.yama.ptrace_scope` | Không cần; chỉ cần tool và game cùng mức quyền (game chạy admin thì tool cũng phải admin) |
+| Cửa sổ và chụp ảnh (`screen.rs`, `kwin.rs`) | x11rb, KWin | `EnumWindows`, `GetWindowRect`, `GetForegroundWindow`, chụp bằng `BitBlt` hoặc Windows.Graphics.Capture |
+| Dải nổi (`overlay.rs`) | GTK4 + layer-shell | Cửa sổ luôn nổi, trong suốt, bấm xuyên qua được (`WS_EX_TOPMOST`, `WS_EX_LAYERED`, `WS_EX_TRANSPARENT`), bám theo cửa sổ game |
+| Khay, cài đặt, launcher | `ksni`/`zbus`, symlink, `pkexec`, `xdg-open`, `wl-copy`, `libc::kill`, `prctl` | crate `tray-icon`, shortcut `.lnk`, `ShellExecute`, API clipboard, `TerminateProcess` và job object |
+
+### Cách làm đề xuất
+
+1. **Tách `Proc` theo nền tảng** bằng `#[cfg(unix)]` / `#[cfg(windows)]` (hoặc một trait), giữ nguyên chữ ký `read`, `scan`, `game_dirs`, `game_file`. Thêm `mem_windows.rs`; trong `Cargo.toml` chuyển `x11rb`, `libc`, `ksni`, `zbus`, `gtk4-layer-shell` vào `[target.'cfg(unix)'.dependencies]`.
+2. **Chạy bằng dòng lệnh trước**: in text của một engine đơn giản (BISHOP hoặc SPT) ra terminal.
+3. **Dùng trang web làm giao diện tạm** (`web.rs`), để có thứ dùng được trước khi có dải nổi.
+4. **Làm dải nổi, khay và launcher cuối cùng.** GTK4 chạy được trên Windows nhưng không có layer-shell, nên cần đặt cờ cửa sổ bằng Win32 hoặc đổi toolkit.
+
+### Điều cần kiểm tra khi làm thật
+
+- **`Proc::game_dirs`** hiện suy ra thư mục game từ `cwd` và cmdline của umu-run/proton. Trên Windows lấy từ `QueryFullProcessImageName`.
+- **Bộ lọc vùng nhớ** (`Mapping::wanted`) lọc theo quyền `rw` và loại vùng thiết bị; cần ánh xạ sang `MEMORY_BASIC_INFORMATION` (`State`, `Protect`, `Type`).
+- **Quét `thorough`** dùng `pagemap` để bỏ qua trang chưa nằm trong RAM; trên Windows `QueryWorkingSetEx` có thể chậm hơn.
+- **Shin trên Ryujinx** dựa vào cách Ryujinx cấp phát bộ nhớ guest trên Linux (`LIVE_CELL` trong `engines/shin/mod.rs`); bản Windows của Ryujinx cấp phát khác.
+- **Đường dẫn và tên file**: dấu phân cách `\`, không phân biệt hoa thường, tên Shift-JIS.
+
+Nếu chỉ cần đọc text game Windows mà không cần dịch trước hay tra từ trên dải nổi, [Textractor](https://github.com/Artikash/Textractor) vẫn là lựa chọn gọn hơn.

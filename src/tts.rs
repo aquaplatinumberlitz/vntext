@@ -11,13 +11,14 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use crate::{mem, ocr, screen::X11, web};
+use crate::{mem, ocr, screen, web};
 #[path = "tts_audio.rs"]
 mod audio;
 
 const ENDPOINT: &str = "http://127.0.0.1:17862";
 const AUDIO_LIMIT: usize = 16 << 20;
 const TEXT_LIMIT: usize = 4000;
+const CATALOG_TTL: Duration = Duration::from_secs(60);
 const SAMPLE: &str = "こんにちは。今日はいい天気ですね。";
 static ACTIVE: OnceLock<Mutex<Weak<Inner>>> = OnceLock::new();
 
@@ -32,7 +33,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { endpoint: ENDPOINT.to_string(), voice: String::new(), automatic: false, volume: 0.8, prepare: true }
+        Self { endpoint: default_endpoint(), voice: String::new(), automatic: false, volume: 0.8, prepare: true }
     }
 }
 
@@ -40,7 +41,7 @@ impl Settings {
     fn decode(root: &Value, key: &str) -> Self {
         let saved = &root["games"][key];
         Self {
-            endpoint: root["endpoint"].as_str().filter(|s| endpoint(s).is_ok()).unwrap_or(ENDPOINT).trim_end_matches('/').to_string(),
+            endpoint: root["endpoint"].as_str().and_then(|s| endpoint(s).ok()).unwrap_or_else(default_endpoint),
             voice: saved["voice"].as_str().unwrap_or_default().to_string(),
             automatic: saved["automatic"] == true,
             volume: saved["volume"].as_f64().filter(|v| (0.0..=1.0).contains(v)).unwrap_or(0.8),
@@ -56,11 +57,33 @@ impl Settings {
         root["version"] = json!(1);
         root["endpoint"] = json!(self.endpoint);
         root["games"][key] = json!({"voice":self.voice,"automatic":self.automatic,"volume":self.volume,"prepare":self.prepare});
-        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::write(&temporary, format!("{root:#}\n")).and_then(|_| std::fs::rename(&temporary, &path))
+        ocr::write_atomic(&path, format!("{root:#}\n").as_bytes(), false)
             .map_err(|_| "Không lưu được cấu hình giọng đọc.".to_string())
     }
+}
+
+/// Reads the endpoint published by the shared A.I.VOICE2 installer (`active.json` or `runtime.json`).
+fn discovered_endpoint_in(xdg_config: &std::path::Path) -> Option<String> {
+    let dir = xdg_config.join("aivoice2-local");
+    if let Some(url) = std::fs::read(dir.join("active.json")).ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["api_url"].as_str().and_then(|s| endpoint(s).ok()))
+    {
+        return Some(url);
+    }
+    std::fs::read(dir.join("runtime.json")).ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["port"].as_u64())
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p >= 1024)
+        .map(|p| format!("http://127.0.0.1:{p}"))
+}
+
+fn default_endpoint() -> String {
+    ocr::config_dir("XDG_CONFIG_HOME", ".config")
+        .parent()
+        .and_then(discovered_endpoint_in)
+        .unwrap_or_else(|| ENDPOINT.to_string())
 }
 
 /// The public client accepts local services only; never follow a redirect with game text.
@@ -92,6 +115,35 @@ fn failure(error: ureq::Error) -> String {
     }
 }
 
+fn voice_label(item: &Value, fallback_id: &str) -> String {
+    if let Some(label) = item["display_name"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        return label.to_string();
+    }
+    let raw = item["name"].as_str().unwrap_or(fallback_id);
+    let dialect = if item["language"] == "kansai" { "Kansai" } else { "Standard" };
+    let stem = raw.strip_suffix("_48").unwrap_or(raw);
+    let families = [
+        ("KotonohaAkane_", "Akane"), ("akane_west_", "Akane"),
+        ("KotonohaAoi_", "Aoi"), ("aoi_", "Aoi"),
+        ("MeikaHime_", "Meika Hime"), ("MeikaMikoto_", "Meika Mikoto"),
+        ("KizunaAkari_", "Kizuna Akari"),
+        ("galaco_", "Galaco"), ("Galaco_", "Galaco"),
+    ];
+    for (prefix, family) in families {
+        if stem == prefix.trim_end_matches('_') {
+            return format!("{family} · {dialect}");
+        }
+        if let Some(variant) = stem.strip_prefix(prefix) {
+            return if variant.is_empty() {
+                format!("{family} · {dialect}")
+            } else {
+                format!("{family} · {variant} · {dialect}")
+            };
+        }
+    }
+    format!("{stem} · {dialect}")
+}
+
 pub fn catalog(base: &str) -> Result<Catalog, String> {
     let base = endpoint(base)?;
     let client = agent(Duration::from_secs(4));
@@ -102,14 +154,7 @@ pub fn catalog(base: &str) -> Result<Catalog, String> {
     let value: Value = response.body_mut().with_config().limit(1 << 20).read_json().map_err(failure)?;
     let mut voices: Vec<Voice> = value["voices"].as_array().into_iter().flatten().filter_map(|item| {
         let id = item["id"].as_str()?.to_string();
-        let raw = item["name"].as_str().unwrap_or(&id);
-        let dialect = if item["language"] == "kansai" { "Kansai" } else { "Standard" };
-        let family = [("KotonohaAkane_", "Akane"), ("akane_west_", "Akane"),
-            ("KotonohaAoi_", "Aoi"), ("aoi_", "Aoi"), ("galaco_", "Galaco")];
-        let label = family.iter().find_map(|(prefix, name)| raw.strip_prefix(prefix).map(|variant| {
-            format!("{name} · {}", variant.trim_end_matches("_48"))
-        })).unwrap_or_else(|| raw.to_string());
-        let name = format!("{label} · {dialect}");
+        let name = voice_label(item, &id);
         Some(Voice { id, name })
     }).collect();
     voices.sort_by(|a,b| a.name.cmp(&b.name));
@@ -139,7 +184,7 @@ fn wav(data: &[u8]) -> Result<(), String> {
                 && u32::from_le_bytes(chunk[4..8].try_into().unwrap()) == 48000
                 && u16::from_le_bytes(chunk[14..16].try_into().unwrap()) == 16;
         }
-        if &data[at..at+4] == b"data" { samples = size > 0 && size % 2 == 0; }
+        if &data[at..at+4] == b"data" { samples = size > 0 && size.is_multiple_of(2); }
         at += 8 + size + size % 2;
     }
     if format && samples && at == data.len() { Ok(()) } else { Err(bad()) }
@@ -174,6 +219,7 @@ struct State {
     preparing: Option<Preparation>,
     next: Option<String>,
     history_cache: std::collections::VecDeque<(String, String, String, std::time::Instant, Vec<u8>)>,
+    catalog_cache: Option<(String, std::time::Instant, Catalog)>,
 }
 #[derive(Clone)]
 struct Preparation { revision: u64, settings: Settings, text: Option<String>, warm: bool }
@@ -195,22 +241,20 @@ impl State {
         Ok(())
     }
 }
-struct Inner { state: Mutex<State>, wake: Condvar, key: String, player: Vec<String>, session: String }
+struct Inner { state: Mutex<State>, catalog_fetch: Mutex<()>, wake: Condvar, key: String, player: Vec<String>, session: String }
 #[derive(Clone)]
 pub struct Control(Arc<Inner>);
 
-fn identity(pid: u32) -> String {
+fn identity(pid: u32, x11: &mut Option<screen::X11>) -> String {
     let name = mem::name(pid);
     if !name.eq_ignore_ascii_case("ryujinx") { return name; }
-    let title = X11::open().ok().and_then(|x| x.windows().into_iter().find(|w| w.pid == pid)).map(|w| w.title).unwrap_or_default();
-    title_id(&title).map(|id| format!("Ryujinx/{id}")).unwrap_or_else(|| format!("Ryujinx/session-{pid}"))
-}
-fn title_id(title: &str) -> Option<String> {
-    title.split(|c: char| !c.is_ascii_hexdigit()).find(|s| s.len() == 16 && s.starts_with("0100")).map(str::to_uppercase)
+    let title = screen::title_of(pid, x11).unwrap_or_default();
+    screen::title_id(&title).map(|id| format!("Ryujinx/{id}")).unwrap_or_else(|| format!("Ryujinx/session-{pid}"))
 }
 
 pub fn start(hub: &web::Hub, pid: u32) -> Control {
-    let key = identity(pid);
+    let mut x11 = None;
+    let key = identity(pid, &mut x11);
     let path = ocr::config_dir("XDG_CONFIG_HOME", ".config").join("tts.json");
     let saved = std::fs::read(path).ok().and_then(|s| serde_json::from_slice(&s).ok()).unwrap_or(Value::Null);
     let control = Control::new(Settings::decode(&saved, &key), key, vec!["pw-play".to_string()]);
@@ -233,7 +277,7 @@ pub fn start(hub: &web::Hub, pid: u32) -> Control {
             if kept.0.state.lock().unwrap().quit { break; }
             if kept.0.key.starts_with("Ryujinx/") && checked.elapsed() >= Duration::from_secs(2) {
                 checked = std::time::Instant::now();
-                let current = identity(pid);
+                let current = identity(pid, &mut x11);
                 if !current.contains("/session-") && current != kept.0.key {
                     kept.shutdown();
                     kept.error("Game trong giả lập đã đổi. Dừng theo dõi và mở lại phụ đề cho game mới.");
@@ -250,7 +294,8 @@ impl Control {
         let control = Self(Arc::new(Inner {
             state: Mutex::new(State { settings, generation: 0, pending: None, player: None,
                 status: Status::new(Phase::Idle, "Sẵn sàng"), previous: None, suspended: false, quit: false, cached: None,
-                output: None, preparing: None, next: None, history_cache: std::collections::VecDeque::new() }),
+                output: None, preparing: None, next: None, history_cache: std::collections::VecDeque::new(), catalog_cache: None }),
+            catalog_fetch: Mutex::new(()),
             wake: Condvar::new(), key, player, session: format!("vntext-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()),
         }));
         let kept = control.clone();
@@ -264,6 +309,32 @@ impl Control {
     pub fn status(&self) -> Status { self.0.state.lock().unwrap().status.clone() }
     pub fn paused(&self) -> bool { self.0.state.lock().unwrap().suspended }
     pub fn error(&self, text: &str) { self.0.state.lock().unwrap().status = Status::new(Phase::Error, text); }
+    pub fn remember_catalog(&self, base: &str, found: &Catalog) {
+        if let Ok(base) = endpoint(base) {
+            self.0.state.lock().unwrap().catalog_cache = Some((base, std::time::Instant::now(), found.clone()));
+        }
+    }
+    fn invalidate_catalog(&self) {
+        self.0.state.lock().unwrap().catalog_cache = None;
+    }
+    fn catalog_for(&self, base: &str, voice: Option<&str>) -> Result<Catalog, String> {
+        let base = endpoint(base)?;
+        let fresh = |state: &State| -> Option<Catalog> {
+            let (cached_base, at, list) = state.catalog_cache.as_ref()?;
+            let voice_known = voice.is_none_or(|wanted| wanted.is_empty() || list.voices.iter().any(|v| v.id == wanted));
+            (cached_base == &base && at.elapsed() < CATALOG_TTL && voice_known).then(|| list.clone())
+        };
+        if let Some(list) = fresh(&self.0.state.lock().unwrap()) {
+            return Ok(list);
+        }
+        let _fetching = self.0.catalog_fetch.lock().unwrap();
+        if let Some(list) = fresh(&self.0.state.lock().unwrap()) {
+            return Ok(list);
+        }
+        let list = catalog(&base)?;
+        self.0.state.lock().unwrap().catalog_cache = Some((base, std::time::Instant::now(), list.clone()));
+        Ok(list)
+    }
     pub fn apply(&self, mut settings: Settings) -> Result<(), String> {
         settings.endpoint = endpoint(&settings.endpoint)?;
         if !(0.0..=1.0).contains(&settings.volume) { return Err("Âm lượng phải từ 0 đến 100%.".to_string()); }
@@ -273,6 +344,7 @@ impl Control {
     fn change(&self, settings: Settings) -> Result<(), String> {
         let mut state = self.0.state.lock().unwrap();
         if state.quit { return Err("Phiên đọc đã kết thúc. Mở lại phụ đề cho game.".to_string()); }
+        if state.settings.endpoint != settings.endpoint { state.catalog_cache = None; }
         if state.settings.voice != settings.voice || state.settings.endpoint != settings.endpoint { state.cached = None; state.history_cache.clear(); }
         state.cancel();
         state.output = None;
@@ -297,7 +369,7 @@ impl Control {
     pub fn sample(&self) { self.speak(SAMPLE); }
     fn event(&self, raw: &str) {
         let Ok(event) = serde_json::from_str::<Value>(raw) else { return };
-        if event["type"] != "message" || !matches!(event["source"].as_str(), Some("profile" | "ocr")) { return; }
+        if event["type"] != "message" || !matches!(event["source"].as_str(), Some("profile" | "ocr" | "watch" | "live")) { return; }
         let text = event["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n").trim().replace('\0', "");
         let name = event["name"].as_str().unwrap_or_default().to_string();
         let mut state = self.0.state.lock().unwrap();
@@ -342,7 +414,7 @@ impl Control {
                 (state.preparing.take(), state.quit)
             };
             if let Some(work) = preparation.filter(|work| !work.settings.voice.is_empty()) {
-                if let Ok(list) = catalog(&work.settings.endpoint) {
+                if let Ok(list) = self.catalog_for(&work.settings.endpoint, Some(&work.settings.voice)) {
                     if list.preparing {
                         let client = agent(Duration::from_secs(4));
                         let body = json!({"session":self.0.session,"revision":work.revision});
@@ -350,7 +422,9 @@ impl Control {
                         if !quit && (work.warm || work.text.is_some()) {
                             let body = json!({"session":self.0.session,"revision":work.revision,"voice":work.settings.voice,
                                 "mode":if work.warm { "warm" } else { "text" },"text":work.text});
-                            let _ = client.post(format!("{}/v1/prepare",work.settings.endpoint)).header("Connection", "close").send_json(body);
+                            if client.post(format!("{}/v1/prepare",work.settings.endpoint)).header("Connection", "close").send_json(body).is_err() {
+                                self.invalidate_catalog();
+                            }
                         }
                     }
                 }
@@ -418,14 +492,21 @@ impl Control {
                         Ok(data)
                     })
                 } else { Ok(data) }
-            } else if self.0.player[0] == "pw-play" && catalog(&job.settings.endpoint).is_ok_and(|list| list.streaming) {
-                streamed = true;
-                self.stream(&job)
             } else {
-                synth(&job, Duration::from_secs(45), || {
-                    let state = self.0.state.lock().unwrap();
-                    !state.quit && state.generation == job.generation
-                })
+                match self.catalog_for(&job.settings.endpoint, Some(&job.settings.voice)) {
+                    Ok(list) if !list.voices.iter().any(|v| v.id == job.settings.voice) => {
+                        Err("Giọng đã chọn không còn được cài. Chọn lại trong Giọng đọc.".to_string())
+                    }
+                    Ok(list) if self.0.player[0] == "pw-play" && list.streaming => {
+                        streamed = true;
+                        self.stream(&job).inspect_err(|_| self.invalidate_catalog())
+                    }
+                    Ok(_) => synth_wav(&job, Duration::from_secs(45), || {
+                        let state = self.0.state.lock().unwrap();
+                        !state.quit && state.generation == job.generation
+                    }).inspect_err(|_| self.invalidate_catalog()),
+                    Err(e) => Err(e),
+                }
             };
             let mut state = self.0.state.lock().unwrap();
             if state.quit || state.generation != job.generation { continue; }
@@ -460,7 +541,7 @@ fn decode_stream(reader: &mut impl Read, current: impl Fn() -> bool, mut chunk: 
         let mut header = [0u8;5];
         reader.read_exact(&mut header).map_err(|_| "Luồng PCM kết thúc trước khi xác nhận thành công.".to_string())?;
         let length = u32::from_le_bytes(header[1..].try_into().unwrap()) as usize;
-        if length > 65536 || (header[0] == 1 && length % 2 != 0) { return Err("Khung PCM không hợp lệ.".to_string()); }
+        if length > 65536 || (header[0] == 1 && !length.is_multiple_of(2)) { return Err("Khung PCM không hợp lệ.".to_string()); }
         let mut data = vec![0;length];
         reader.read_exact(&mut data).map_err(|_| "Không đọc đủ khung PCM.".to_string())?;
         if !current() { return Err("Đã bỏ câu cũ.".to_string()); }
@@ -487,11 +568,17 @@ fn pcm_wav(pcm: &[u8]) -> Vec<u8> {
     data.extend((pcm.len() as u32).to_le_bytes()); data.extend(pcm); data
 }
 
+#[cfg(test)]
 fn synth(job: &Job, timeout: Duration, current: impl Fn() -> bool) -> Result<Vec<u8>, String> {
     let base = endpoint(&job.settings.endpoint)?;
     if !current() { return Err("Đã bỏ câu cũ.".to_string()); }
     let list = catalog(&base)?;
     if !list.voices.iter().any(|v| v.id == job.settings.voice) { return Err("Giọng đã chọn không còn được cài. Chọn lại trong Giọng đọc.".to_string()); }
+    synth_wav(job, timeout, current)
+}
+
+fn synth_wav(job: &Job, timeout: Duration, current: impl Fn() -> bool) -> Result<Vec<u8>, String> {
+    let base = endpoint(&job.settings.endpoint)?;
     if !current() { return Err("Đã bỏ câu cũ.".to_string()); }
     let mut response = agent(timeout).post(format!("{base}/v1/speak"))
         .header("Connection", "close").send_json(json!({"text":job.text,"voice":job.settings.voice})).map_err(failure)?;
@@ -556,6 +643,7 @@ mod tests {
     struct Fake {
         base: String,
         requests: Arc<Mutex<Vec<Value>>>,
+        catalogs: Arc<std::sync::atomic::AtomicUsize>,
         gate: Arc<(Mutex<bool>, Condvar)>,
         quit: Arc<AtomicBool>,
     }
@@ -565,13 +653,14 @@ mod tests {
             listener.set_nonblocking(true).unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let requests: Arc<Mutex<Vec<Value>>> = Arc::default();
+            let catalogs: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
             let gate = Arc::new((Mutex::new(false), Condvar::new()));
             let quit = Arc::new(AtomicBool::new(false));
-            let (got, held, end) = (requests.clone(), gate.clone(), quit.clone());
+            let (got, probes, held, end) = (requests.clone(), catalogs.clone(), gate.clone(), quit.clone());
             thread::spawn(move || {
                 while !end.load(Ordering::Relaxed) {
                     let Ok((mut socket, _)) = listener.accept() else { thread::sleep(Duration::from_millis(5)); continue };
-                    let (got, held) = (got.clone(), held.clone());
+                    let (got, probes, held) = (got.clone(), probes.clone(), held.clone());
                     thread::spawn(move || {
                         socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
                         let mut reader = BufReader::new(socket.try_clone().unwrap());
@@ -584,7 +673,10 @@ mod tests {
                                 if name.eq_ignore_ascii_case("content-length") { length = value.trim().parse::<usize>().unwrap(); }
                             }
                         }
-                        let body = if request.starts_with("GET /healthz ") { br#"{"ready":true}"#.to_vec() }
+                        let body = if request.starts_with("GET /healthz ") {
+                            probes.fetch_add(1, Ordering::Relaxed);
+                            br#"{"ready":true}"#.to_vec()
+                        }
                         else if request.starts_with("GET /v1/voices ") {
                             br#"{"voices":[{"id":"v","name":"KotonohaAoi_ns_48","language":"standard"},{"id":"other","name":"new_bank","language":"standard"}],"default_voice":"v"}"#.to_vec()
                         } else {
@@ -605,7 +697,7 @@ mod tests {
                     });
                 }
             });
-            Self { base, requests, gate, quit }
+            Self { base, requests, catalogs, gate, quit }
         }
         fn release(&self) { *self.gate.0.lock().unwrap() = true; self.gate.1.notify_all(); }
     }
@@ -766,7 +858,7 @@ mod tests {
         let saved = json!({"endpoint":ENDPOINT,"games":{"Ryujinx/0100F6A00A684000":{"voice":"v","automatic":true,"volume":0.5}}});
         assert!(Settings::decode(&saved,"Ryujinx/0100F6A00A684000").automatic);
         assert!(!Settings::decode(&saved,"Ryujinx/0100000000000000").automatic);
-        assert_eq!(title_id("Ryujinx - (0100f6a00a684000)"),Some("0100F6A00A684000".to_string()));
+        assert_eq!(screen::title_id("Ryujinx - (0100f6a00a684000)"),Some("0100F6A00A684000".to_string()));
         for address in ["https://127.0.0.1:17862","http://example.com:1234","http://127.0.0.1:1234/path","http://localhost:0"] { assert!(endpoint(address).is_err()); }
         assert!(wav(&audio(1)).is_ok());
         assert!(wav(&audio(1)[..45]).is_err());
@@ -774,6 +866,42 @@ mod tests {
         assert!(wav(&invalid).is_err());
         assert!(sentence("").is_err());
         assert!(sentence(&"あ".repeat(TEXT_LIMIT+1)).is_err());
+
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let xdg = std::env::temp_dir().join(format!("vntext-xdg-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(xdg.join("aivoice2-local")).unwrap();
+        assert_eq!(discovered_endpoint_in(&xdg), None);
+        std::fs::write(xdg.join("aivoice2-local/runtime.json"), r#"{"port":17863}"#).unwrap();
+        assert_eq!(discovered_endpoint_in(&xdg).as_deref(), Some("http://127.0.0.1:17863"));
+        std::fs::write(xdg.join("aivoice2-local/active.json"), r#"{"api_url":"http://127.0.0.1:17869/"}"#).unwrap();
+        assert_eq!(discovered_endpoint_in(&xdg).as_deref(), Some("http://127.0.0.1:17869"));
+        std::fs::write(xdg.join("aivoice2-local/active.json"), r#"{"api_url":"http://evil.example:17869"}"#).unwrap();
+        assert_eq!(discovered_endpoint_in(&xdg).as_deref(), Some("http://127.0.0.1:17863"));
+        let _ = std::fs::remove_dir_all(&xdg);
+
+        assert_eq!(voice_label(&json!({"name":"MeikaHime_ns_48","language":"standard"}), "id"), "Meika Hime · ns · Standard");
+        assert_eq!(voice_label(&json!({"name":"galaco_48","language":"standard"}), "id"), "Galaco · Standard");
+        assert_eq!(voice_label(&json!({"name":"raw","display_name":"Backend · Kansai"}), "id"), "Backend · Kansai");
+    }
+
+    #[test]
+    fn catalog_is_cached_across_sentences_until_invalidated() {
+        let fixture = Fixture::new();
+        let control = &fixture.control;
+        control.speak("one");
+        wait(|| fixture.played().lines().count() == 1);
+        control.stop();
+        control.speak("two");
+        wait(|| fixture.played().lines().count() == 2);
+        control.stop();
+        control.speak("three");
+        wait(|| fixture.played().lines().count() == 3);
+        assert_eq!(fixture.server.catalogs.load(Ordering::Relaxed), 1);
+        control.invalidate_catalog();
+        control.stop();
+        control.speak("four");
+        wait(|| fixture.played().lines().count() == 4);
+        assert_eq!(fixture.server.catalogs.load(Ordering::Relaxed), 2);
     }
 
     #[test]

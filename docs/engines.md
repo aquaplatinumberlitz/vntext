@@ -4,43 +4,6 @@ Tài liệu này ghi lại, cho từng profile trong `src/engines/`, script củ
 
 Mỗi họ engine có một profile (`engines/`) biết script của game nằm ở đâu và engine giữ vị trí đang đọc ở ô nhớ nào. `auto` thử lần lượt các profile và dùng cái nhận ra game.
 
-## Việc kiểm tra sau: mở lại vntext khi game vẫn chạy
-
-Ghi nhận ngày 2026-11-07. Chủ dự án để dành kiểm tra khi có thời gian;
-chưa chạy thêm game hoặc mở rộng bản sửa sang các profile khác.
-
-| Profile/game | Bằng chứng hiện có | Việc còn lại |
-|---|---|---|
-| shin / Umineko Saku | Đã sửa chọn nhầm bản SNR trong heap; hai phiên đọc mới lấy đúng câu đang đứng, chủ dự án xác nhận dải đã hiện text. | Thử load save và quay lại từ menu. |
-| shin / Higurashi Hou | Dùng chung đường chọn SNR và tìm VM với Umineko, nên bản sửa hiện tại cũng áp dụng. | Test lại trực tiếp bằng bản sửa mới; chưa được tính là đã nghiệm thu chỉ vì dùng chung code. |
-| Bishop | Tìm script trong RAM và bám khối VM riêng; chưa có bằng chứng gặp đúng lỗi chọn nhầm vùng nhớ của shin. | Kiểm tra vị trí đầu tiên và khả năng phân biệt VM thật/bản sao sau load save. |
-| Escude | Khi các ứng viên chỉ cùng một câu thì tin ngay; khi chúng khác nhau thì chờ chuyển câu để xác minh. | Phân biệt việc chờ xác minh có chủ đích với lỗi không khôi phục được câu hiện tại. |
-| Ninetail | Tin ngay khi chỉ có một ứng viên; nhiều object cũ/live có thể phải chờ chuyển câu để xác minh. | Kiểm tra sau mở lại và load save, khi object cũ còn trong RAM. |
-| SPT, MED, CatSystem2, AGE, ARK, YU-RIS, Liar | Đọc kịch bản từ file, không dùng đường chọn SNR trong heap của shin; mới rà mã, chưa test tình huống mở lại trong đợt này. | Chạy bộ tình huống bên dưới cho từng profile. |
-
-Nguy cơ chung: các profile vẫn dùng bộ quét `Proc::scan` dựa vào trạng thái
-present/swapped trong pagemap. Nếu dữ liệu nằm trong shared backing còn cấp
-phát nhưng mọi alias mất cả hai bit này, việc tìm vị trí có thể bỏ sót.
-Đường dự phòng `scan_shared` hiện được shin gọi; chưa phải bản sửa chung cho
-mọi engine. Đây là nguy cơ từ việc rà mã, chưa phải lỗi đã tái hiện trên tất
-cả các game. Từng profile cần xác minh cấu trúc và quy tắc tin ứng viên trước
-khi thay đổi cách tìm vị trí.
-
-Danh sách thực hiện khi quay lại việc này:
-
-- [ ] Higurashi: đóng/mở vntext khi game đứng yên ở một câu; xác nhận lấy đúng câu đó mà không chuyển câu.
-- [ ] Bishop, Escude, Ninetail: chạy cùng tình huống, ghi rõ có chờ xác minh ứng viên hay không và cần bao nhiêu lần chuyển câu.
-- [ ] SPT, MED, CatSystem2, AGE, ARK, YU-RIS, Liar: lần lượt chạy tình huống mở lại khi đứng yên.
-- [ ] Với từng profile: load save sang câu khác, xác nhận bám câu mới thay vì trạng thái cũ.
-- [ ] Với từng profile: về menu rồi quay lại game; kiểm tra có tìm lại vị trí và loại câu cũ đúng không.
-
-Khi ghi kết quả, lưu tên game/profile, phiên bản vntext, tình huống, độ trễ
-đến câu đầu tiên, số ứng viên/trusted và kết quả đối chiếu trên màn hình.
-Chỉ ghi metadata hoặc chỉ số câu, không log hàng loạt thoại. Khi phân biệt
-lỗi trích text với hiển thị, kiểm tra dải đang mở, chế độ **Nhật + dịch**,
-game đang được chọn và không bật OCR thay cho profile. Game do chủ dự án mở
-và thao tác; không tự mở game hoặc giả lập chuột/phím trên desktop.
-
 ## shin: Entergram (Umineko, Higurashi)
 
 
@@ -239,3 +202,23 @@ Toàn bộ thông tin lấy từ chính mã của game, dịch ngược từ `As
 - Khử trùng lặp theo (file, vị trí trang). Ryujinx map cùng một file shm hàng nghìn lần; không khử thì quét 512 GB địa chỉ ảo thay vì khoảng 4 GB thật.
 - Bỏ qua vùng thiết bị (`/dev/*` trừ shm) và vài vùng vô ích đã biết.
 - Tốc độ quét khoảng 1 GB/giây trên một luồng.
+
+## Việc kiểm tra sau: mở lại vntext khi game vẫn chạy
+
+Ghi nhận ngày 2026-11-07 (checklist kiểm thử tay khi có thời gian):
+
+| Profile/game | Bằng chứng hiện có | Việc còn lại |
+|---|---|---|
+| shin / Umineko Saku | Đã sửa chọn nhầm bản SNR trong heap; hai phiên đọc mới lấy đúng câu đang đứng, dải đã hiện text. | Thử load save và quay lại từ menu. |
+| shin / Higurashi Hou | Dùng chung đường chọn SNR và tìm VM với Umineko. | Test lại trực tiếp trên game thật. |
+| Bishop | Tìm script trong RAM và bám khối VM riêng (đã khử chủ sở hữu giả). | Kiểm tra vị trí đầu tiên và phân biệt VM thật/bản sao sau load save. |
+| Escude, Ninetail | Tin ngay khi các ứng viên cùng trỏ về một câu; khác nhau thì chờ chuyển câu để xác minh. | Kiểm tra sau mở lại và load save khi object cũ còn trong RAM. |
+| SPT, MED, CatSystem2, AGE, ARK, YU-RIS, Liar | Đọc kịch bản từ file, không dùng đường chọn SNR trong heap của shin. | Chạy bộ tình huống bên dưới cho từng profile. |
+
+Danh sách thực hiện khi quay lại việc này:
+
+- [ ] Higurashi: đóng/mở vntext khi game đứng yên ở một câu; xác nhận lấy đúng câu đó mà không chuyển câu.
+- [ ] Bishop, Escude, Ninetail: chạy cùng tình huống, ghi rõ có chờ xác minh ứng viên hay không và cần bao nhiêu lần chuyển câu.
+- [ ] SPT, MED, CatSystem2, AGE, ARK, YU-RIS, Liar: lần lượt chạy tình huống mở lại khi đứng yên.
+- [ ] Với từng profile: load save sang câu khác, xác nhận bám câu mới thay vì trạng thái cũ.
+- [ ] Với từng profile: về menu rồi quay lại game; kiểm tra có tìm lại vị trí và loại câu cũ đúng không.
