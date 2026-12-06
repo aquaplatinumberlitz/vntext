@@ -2409,8 +2409,8 @@ fn build(screen: Box<dyn Screen>, session: Session) -> Result<Rc<Overlay>, Strin
     content.add_controller(motion);
     let body = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
     let restore = gtk4::Button::new();
-    // Reuse the tray's embedded artwork without depending on an installed icon theme.
-    let pixels = glib::Bytes::from_static(include_bytes!("vntext-64.rgba"));
+    // Reuse the dark Indigo × Cyan embedded artwork so the collapsed button blends into the dark strip.
+    let pixels = glib::Bytes::from_static(include_bytes!("vntext-dark-64.rgba"));
     let texture = gdk::MemoryTexture::new(64, 64, gdk::MemoryFormat::R8g8b8a8, &pixels, 64 * 4);
     let icon = gtk4::Image::from_paintable(Some(&texture));
     icon.set_pixel_size(32);

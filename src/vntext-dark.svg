@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="32" y1="24" x2="480" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="52%" stop-color="#191B4D"/>
+      <stop offset="100%" stop-color="#3B1A78"/>
+    </linearGradient>
+    <radialGradient id="cyanGlow" cx="264" cy="196" r="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sakuraGlow" cx="412" cy="424" r="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C026D3" stop-opacity="0.26"/>
+      <stop offset="65%" stop-color="#F472B6" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#F472B6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="112" y1="16" x2="400" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#64748B" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#A855F7" stop-opacity="0.34"/>
+    </linearGradient>
+    <linearGradient id="bub" x1="84" y1="250" x2="428" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.26"/>
+      <stop offset="55%" stop-color="#4F46E5" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#A855F7" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="bubRim" x1="256" y1="250" x2="256" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0E7FF" stop-opacity="0.62"/>
+      <stop offset="55%" stop-color="#818CF8" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.44"/>
+    </linearGradient>
+    <radialGradient id="lift" cx="256" cy="236" r="145" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.30"/>
+      <stop offset="70%" stop-color="#22D3EE" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="skyBar" x1="226" y1="181" x2="318" y2="181" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="dot" x1="348" y1="179" x2="368" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="100%" stop-color="#F43F5E"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle Base (1:1 geometry with src/vntext.svg for zero-jitter state switch) -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#cyanGlow)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#sakuraGlow)"/>
+  <rect x="18" y="18" width="476" height="476" rx="110" stroke="url(#rim)" stroke-width="4"/>
+
+  <!-- Lower Frosted Empty Speech Bubble -->
+  <path d="M84 288C84 267 101 250 122 250H390C411 250 428 267 428 288V370C428 391 411 408 390 408H194L138 444C133.2 447.1 127 443.1 127.9 437.5L132 408H122C101 408 84 391 84 370V288Z"
+        fill="url(#bub)" stroke="url(#bubRim)" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- Hollow Recessed Cutout Slot with Cyan Dashed Rim -->
+  <rect x="124" y="284" width="264" height="92" rx="22" fill="#070B19" fill-opacity="0.62"/>
+  <rect x="125.5" y="285.5" width="261" height="89" rx="20.5" stroke="#67E8F9" stroke-opacity="0.56" stroke-width="3" stroke-dasharray="12 9"/>
+
+  <!-- Filter-Free Cyan Lift Aura & Layered Elevation Shadows -->
+  <ellipse cx="256" cy="236" rx="140" ry="64" fill="url(#lift)"/>
+  <g transform="translate(0 16) rotate(-6.5 256 168)">
+    <rect x="116" y="106" width="280" height="122" rx="30" fill="#040816" fill-opacity="0.34"/>
+  </g>
+  <g transform="translate(0 9) rotate(-6.5 256 168)">
+    <rect x="114" y="106" width="284" height="120" rx="29" fill="#060B1E" fill-opacity="0.38"/>
+  </g>
+
+  <!-- Popped-out Pure-White Extracted Text Frame with Hiragana あ -->
+  <g transform="rotate(-6.5 256 168)">
+    <rect x="112" y="104" width="288" height="122" rx="28" fill="#FFFFFF"/>
+
+    <!-- Japanese Hiragana あ (Noto Sans CJK JP Bold Vector Outline) -->
+    <path d="M197.08 153.46 186.49 150.94C186.41 151.95 186.2 153.53 185.91 155.05H185.48C182.09 155.05 178.63 155.41 175.46 156.05L175.89 150.86C184.83 150.5 194.49 149.57 201.26 148.34L201.19 138.32C193.05 140.34 185.77 141.21 177.26 141.5L177.84 138.47C178.13 137.24 178.41 135.95 178.92 134.29L167.68 134C167.75 135.44 167.6 137.39 167.46 138.83L167.1 141.71H165.37C160.25 141.71 153.91 141.06 151.32 140.7L151.6 150.65C155.21 150.79 160.83 151.15 165.01 151.15H166.16C165.87 153.82 165.66 156.56 165.51 159.3C155.35 164.2 148 173.93 148 183.23C148 191.23 152.83 194.54 158.38 194.54C162.05 194.54 165.73 193.53 168.97 192.09L169.77 194.54L179.78 191.59L178.2 186.47C183.39 182.22 189.01 174.94 192.83 165.5C196.72 167.3 198.74 170.54 198.74 174.22C198.74 180.05 194.41 187.26 180 188.85L185.77 198C204 195.26 209.55 184.88 209.55 174.72C209.55 166.14 204 159.73 195.86 156.77ZM183.1 163.91C181.08 168.52 178.56 172.05 175.82 175.01C175.46 172.05 175.24 168.81 175.17 165.21C177.48 164.56 180.07 164.05 183.1 163.91ZM166.81 182.22C164.72 183.37 162.7 183.95 161.12 183.95C158.95 183.95 158.23 182.86 158.23 180.85C158.23 177.75 160.97 173.21 165.44 169.82C165.66 174.14 166.16 178.4 166.81 182.22Z" fill="#0F172A"/>
+
+    <!-- Extracted Dialogue Pill Bars -->
+    <rect x="226" y="140" width="142" height="20" rx="10" fill="#0F172A"/>
+    <rect x="226" y="175" width="90" height="20" rx="10" fill="url(#skyBar)"/>
+
+    <!-- Vibrant Sakura-Pink VN Next-Line Triangle -->
+    <path d="M349 180.5C347.7 178.6 349 176 351.3 176H364.7C367 176 368.3 178.6 367 180.5L360.3 189.8C359.2 191.4 356.8 191.4 355.7 189.8L349 180.5Z" fill="url(#dot)"/>
+  </g>
+</svg>

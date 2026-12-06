@@ -14,7 +14,7 @@ src/
   install.rs         `vntext install`: mục trong menu ứng dụng, icon, liên kết ở ~/.local/bin
   doctor.rs          `vntext doctor` và khung kiểm tra máy; nút "Cho phép" đọc bộ nhớ
   explain.rs         Đổi chuỗi lỗi gốc thành câu tiếng Việt và việc nên làm
-  vntext.svg         Icon (kèm hai bản điểm ảnh cho khay)
+  vntext.svg         Icon sáng Sky × Sakura (menu & khay khi đang đọc) và vntext-dark.svg (khay khi nghỉ & nút thu gọn)
 
   mem.rs             Đọc bộ nhớ process khác, tìm thư mục game
   text.rs            Tìm chuỗi tiếng Nhật trong dữ liệu thô (cho strings, find, watch)

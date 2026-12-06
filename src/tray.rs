@@ -6,14 +6,18 @@ use std::sync::mpsc::Sender;
 
 use ksni::blocking::{Handle, TrayMethods};
 
-/// The picture of the program, for the menu and the tray.
+/// The picture of the program, for the menu and the launcher.
 pub const ICON: &str = include_str!("vntext.svg");
 /// The picture as pixels, four bytes each of red, green, blue and alpha,
-/// in two sizes. The tray is given these and no name: a name it has to look
-/// up in the icon themes, where a picture just installed is often not found
-/// yet, and then it shows a question mark. Made from the picture with:
+/// in two sizes and two palettes: dark Indigo × Cyan while idle, and bright
+/// Sky × Sakura while a game is being read. The tray is given these and no
+/// name: a name it has to look up in the icon themes, where a picture just
+/// installed is often not found yet, and then it shows a question mark.
+/// Made from `src/vntext.svg` and `src/vntext-dark.svg` with:
 ///   rsvg-convert -w 64 -h 64 src/vntext.svg | magick png:- -depth 8 rgba:src/vntext-64.rgba
-const PIXELS: [(i32, &[u8]); 2] = [(32, include_bytes!("vntext-32.rgba")), (64, include_bytes!("vntext-64.rgba"))];
+///   rsvg-convert -w 64 -h 64 src/vntext-dark.svg | magick png:- -depth 8 rgba:src/vntext-dark-64.rgba
+const IDLE_PIXELS: [(i32, &[u8]); 2] = [(32, include_bytes!("vntext-dark-32.rgba")), (64, include_bytes!("vntext-dark-64.rgba"))];
+const READING_PIXELS: [(i32, &[u8]); 2] = [(32, include_bytes!("vntext-32.rgba")), (64, include_bytes!("vntext-64.rgba"))];
 /// The name the picture goes by in an icon theme.
 pub const ICON_NAME: &str = "vntext";
 
@@ -61,7 +65,8 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        PIXELS.iter().map(|(size, rgba)| ksni::Icon { width: *size, height: *size, data: alpha_first(rgba) }).collect()
+        let pixels = if self.reading { READING_PIXELS } else { IDLE_PIXELS };
+        pixels.iter().map(|(size, rgba)| ksni::Icon { width: *size, height: *size, data: alpha_first(rgba) }).collect()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -157,17 +162,24 @@ mod tests {
     }
 
     #[test]
-    fn the_pixels_are_whole_pictures() {
+    fn the_pixels_are_whole_pictures_and_light_up_while_reading() {
         use ksni::Tray as _;
         let (tell, _asked) = std::sync::mpsc::channel();
-        let icons = Tray { tell, reading: false }.icon_pixmap();
-        assert_eq!(icons.len(), 2);
-        for icon in &icons {
-            assert_eq!(icon.data.len() as i32, icon.width * icon.height * 4);
-            // a corner is clear, the middle of the T is solid amber: alpha, red, green, blue
-            assert_eq!(icon.data[0], 0);
-            let middle = ((icon.height * 5 / 16 * icon.width + icon.width / 2) * 4) as usize;
-            assert_eq!(icon.data[middle..middle + 4], [0xff, 0xe0, 0xa4, 0x58]);
+        let idle = Tray { tell: tell.clone(), reading: false }.icon_pixmap();
+        let active = Tray { tell, reading: true }.icon_pixmap();
+        assert_eq!(idle.len(), 2);
+        assert_eq!(active.len(), 2);
+        for (dark, bright) in idle.iter().zip(active.iter()) {
+            for icon in [dark, bright] {
+                assert_eq!(icon.data.len() as i32, icon.width * icon.height * 4);
+                // a corner is clear, the popped-out text card is solid white: alpha, red, green, blue
+                assert_eq!(icon.data[0], 0);
+                let card = ((icon.height / 4 * icon.width + icon.width / 4) * 4) as usize;
+                assert_eq!(icon.data[card..card + 4], [0xff, 0xff, 0xff, 0xff]);
+            }
+            // upper-left background lights up from dark indigo to bright sky blue while reading
+            let bg = ((dark.height * 3 / 16 * dark.width + dark.width * 3 / 16) * 4) as usize;
+            assert!(dark.data[bg + 3] < 80 && bright.data[bg + 3] > 200);
         }
         assert_eq!(alpha_first(&[1, 2, 3, 4]), [4, 1, 2, 3]);
     }
