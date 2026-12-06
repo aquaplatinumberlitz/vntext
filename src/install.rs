@@ -121,7 +121,11 @@ fn refresh(theme: &Path) {
     }
     // a theme that changed is known by the time of its directory
     quiet("touch", &[theme.as_os_str()]);
-    quiet("kbuildsycoca6", &[]);
+    quiet("kbuildsycoca6", &["--noincremental".as_ref()]);
+    // KDE Plasma keeps rendered icons in memory until KIconLoader signals a change
+    for group in ["int32:0", "int32:1", "int32:2", "int32:3", "int32:4", "int32:5"] {
+        quiet("dbus-send", &["--session".as_ref(), "--type=signal".as_ref(), "/KIconLoader".as_ref(), "org.kde.KIconLoader.iconChanged".as_ref(), group.as_ref()]);
+    }
 }
 
 /// Writes the entry for the running program and returns where it went.

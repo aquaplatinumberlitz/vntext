@@ -822,6 +822,7 @@ pub fn run() {
         eprintln!("{e}");
         return;
     }
+    gtk4::Window::set_default_icon_name(tray::ICON_NAME);
     let main = glib::MainLoop::new(None, false);
     let (tell, asked) = mpsc::channel();
     let Some(_first) = tray::only(tell.clone()) else {
