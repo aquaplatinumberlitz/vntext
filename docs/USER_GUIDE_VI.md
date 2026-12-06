@@ -41,7 +41,7 @@ cổng local trống và mở đúng địa chỉ mới. Dải nổi vẫn hoạ
 
 ### Icon khay
 
-vntext có icon bong bóng thoại chữ `あ` ở khay hệ thống (nền tối `Indigo × Cyan` khi đang nghỉ, tự động bật sáng sang `Sky × Sakura` khi đang theo dõi game). Đóng cửa sổ chọn game chỉ cất nó vào khay.
+vntext có icon chữ `あ` bật ra khỏi màn hình ở khay hệ thống (nền tối `Indigo × Cyan` khi đang nghỉ, tự động bật sáng sang `Sky × Sakura` khi đang theo dõi game). Đóng cửa sổ chọn game chỉ cất nó vào khay.
 
 - **Bấm trái:** hiện cửa sổ chọn game.
 - **Chuột phải:** dừng theo dõi game, hoặc thoát hẳn.

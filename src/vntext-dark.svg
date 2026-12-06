@@ -1,85 +1,84 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="64" height="64" fill="none">
   <defs>
-    <linearGradient id="bg" x1="32" y1="24" x2="480" y2="488" gradientUnits="userSpaceOnUse">
+    <linearGradient id="dkBg" x1="32" y1="24" x2="480" y2="488" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#0B1120"/>
       <stop offset="52%" stop-color="#191B4D"/>
       <stop offset="100%" stop-color="#3B1A78"/>
     </linearGradient>
-    <radialGradient id="cyanGlow" cx="264" cy="196" r="230" gradientUnits="userSpaceOnUse">
+    <radialGradient id="dkCyan" cx="328" cy="168" r="250" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.34"/>
-      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.10"/>
+      <stop offset="60%" stop-color="#38BDF8" stop-opacity="0.10"/>
       <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="sakuraGlow" cx="412" cy="424" r="220" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#C026D3" stop-opacity="0.26"/>
-      <stop offset="65%" stop-color="#F472B6" stop-opacity="0.08"/>
+    <radialGradient id="dkSakura" cx="412" cy="424" r="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C026D3" stop-opacity="0.28"/>
       <stop offset="100%" stop-color="#F472B6" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="rim" x1="112" y1="16" x2="400" y2="496" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.45"/>
-      <stop offset="50%" stop-color="#64748B" stop-opacity="0.20"/>
-      <stop offset="100%" stop-color="#A855F7" stop-opacity="0.34"/>
+    <linearGradient id="dkBezel" x1="42" y1="186" x2="406" y2="434" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0.24"/>
     </linearGradient>
-    <linearGradient id="bub" x1="84" y1="250" x2="428" y2="416" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.26"/>
-      <stop offset="55%" stop-color="#4F46E5" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#A855F7" stop-opacity="0.22"/>
+    <linearGradient id="dkScreen" x1="64" y1="208" x2="384" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#050914"/>
+      <stop offset="100%" stop-color="#111638"/>
     </linearGradient>
-    <linearGradient id="bubRim" x1="256" y1="250" x2="256" y2="444" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E0E7FF" stop-opacity="0.62"/>
-      <stop offset="55%" stop-color="#818CF8" stop-opacity="0.34"/>
-      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.44"/>
-    </linearGradient>
-    <radialGradient id="lift" cx="256" cy="236" r="145" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.30"/>
-      <stop offset="70%" stop-color="#22D3EE" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="skyBar" x1="226" y1="181" x2="318" y2="181" gradientUnits="userSpaceOnUse">
+    <linearGradient id="dkCyanRow" x1="170" y1="364" x2="274" y2="364" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#0284C7"/>
-      <stop offset="100%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
     </linearGradient>
-    <linearGradient id="dot" x1="348" y1="179" x2="368" y2="196" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FB7185"/>
-      <stop offset="100%" stop-color="#F43F5E"/>
+    <radialGradient id="dkRedGlow" cx="335" cy="364" r="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3B6B" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#FF3B6B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dkRedArrow" x1="324" y1="356" x2="346" y2="373" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5C8A"/>
+      <stop offset="100%" stop-color="#F42A60"/>
+    </linearGradient>
+    <linearGradient id="dkWake" x1="132" y1="352" x2="346" y2="174" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.12"/>
+      <stop offset="55%" stop-color="#22D3EE" stop-opacity="0.54"/>
+      <stop offset="100%" stop-color="#67E8F9" stop-opacity="0.82"/>
+    </linearGradient>
+    <linearGradient id="dkDepth" x1="216" y1="50" x2="463" y2="302" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#2563EB"/>
     </linearGradient>
   </defs>
 
-  <!-- Squircle Base (1:1 geometry with src/vntext.svg for zero-jitter state switch) -->
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#cyanGlow)"/>
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#sakuraGlow)"/>
-  <rect x="18" y="18" width="476" height="476" rx="110" stroke="url(#rim)" stroke-width="4"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#dkBg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#dkCyan)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#dkSakura)"/>
+  <rect x="18" y="18" width="476" height="476" rx="110" stroke="#E2E8F0" stroke-opacity="0.34" stroke-width="4"/>
 
-  <!-- Lower Frosted Empty Speech Bubble -->
-  <path d="M84 288C84 267 101 250 122 250H390C411 250 428 267 428 288V370C428 391 411 408 390 408H194L138 444C133.2 447.1 127 443.1 127.9 437.5L132 408H122C101 408 84 391 84 370V288Z"
-        fill="url(#bub)" stroke="url(#bubRim)" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M196 430H252L264 464H184L196 430Z" fill="#94A3B8" fill-opacity="0.46"/>
+  <rect x="136" y="458" width="176" height="20" rx="10" fill="#CBD5E1" fill-opacity="0.68"/>
 
-  <!-- Hollow Recessed Cutout Slot with Cyan Dashed Rim -->
-  <rect x="124" y="284" width="264" height="92" rx="22" fill="#070B19" fill-opacity="0.62"/>
-  <rect x="125.5" y="285.5" width="261" height="89" rx="20.5" stroke="#67E8F9" stroke-opacity="0.56" stroke-width="3" stroke-dasharray="12 9"/>
+  <rect x="42" y="186" width="364" height="248" rx="34" fill="url(#dkBezel)" stroke="#CBD5E1" stroke-opacity="0.60" stroke-width="4"/>
+  <rect x="64" y="208" width="320" height="204" rx="20" fill="url(#dkScreen)"/>
 
-  <!-- Filter-Free Cyan Lift Aura & Layered Elevation Shadows -->
-  <ellipse cx="256" cy="236" rx="140" ry="64" fill="url(#lift)"/>
-  <g transform="translate(0 16) rotate(-6.5 256 168)">
-    <rect x="116" y="106" width="280" height="122" rx="30" fill="#040816" fill-opacity="0.34"/>
-  </g>
-  <g transform="translate(0 9) rotate(-6.5 256 168)">
-    <rect x="114" y="106" width="284" height="120" rx="29" fill="#060B1E" fill-opacity="0.38"/>
-  </g>
+  <!-- 2-Row VN Dialogue Box inside Dark Screen + Red-Rose Arrow -->
+  <rect x="80" y="304" width="288" height="90" rx="18" fill="#6366F1" fill-opacity="0.18" stroke="#38BDF8" stroke-opacity="0.52" stroke-width="2.5"/>
+  <rect x="96" y="320" width="58" height="58" rx="12" fill="#030712" fill-opacity="0.84" stroke="#22D3EE" stroke-opacity="0.92" stroke-width="2.5" stroke-dasharray="7 5"/>
+  <rect x="170" y="324" width="162" height="18" rx="9" fill="#E2E8F0" fill-opacity="0.88"/>
+  <rect x="170" y="355" width="104" height="18" rx="9" fill="url(#dkCyanRow)"/>
+  <circle cx="335" cy="364" r="22" fill="url(#dkRedGlow)"/>
+  <path d="M325 358.2C323.7 356.3 325.1 353.8 327.4 353.8H342.6C344.9 353.8 346.3 356.3 345 358.2L337.4 369.2C336.2 370.9 333.8 370.9 332.6 369.2L325 358.2Z" fill="url(#dkRedArrow)"/>
 
-  <!-- Popped-out Pure-White Extracted Text Frame with Hiragana あ -->
-  <g transform="rotate(-6.5 256 168)">
-    <rect x="112" y="104" width="288" height="122" rx="28" fill="#FFFFFF"/>
+  <path d="M112 348C136 258 202 172 294 110L402 224C302 260 208 306 150 356Z" fill="url(#dkWake)"/>
+  <path d="M124 346C150 266 208 192 290 138" stroke="#22D3EE" stroke-width="10" stroke-linecap="round" stroke-opacity="0.94"/>
+  <path d="M148 354C190 292 252 246 336 212" stroke="#E0F2FE" stroke-width="8" stroke-linecap="round" stroke-opacity="0.88"/>
+  <path d="M104 318C136 248 190 186 262 136" stroke="#F472B6" stroke-width="6" stroke-linecap="round" stroke-opacity="0.82"/>
 
-    <!-- Japanese Hiragana あ (Noto Sans CJK JP Bold Vector Outline) -->
-    <path d="M197.08 153.46 186.49 150.94C186.41 151.95 186.2 153.53 185.91 155.05H185.48C182.09 155.05 178.63 155.41 175.46 156.05L175.89 150.86C184.83 150.5 194.49 149.57 201.26 148.34L201.19 138.32C193.05 140.34 185.77 141.21 177.26 141.5L177.84 138.47C178.13 137.24 178.41 135.95 178.92 134.29L167.68 134C167.75 135.44 167.6 137.39 167.46 138.83L167.1 141.71H165.37C160.25 141.71 153.91 141.06 151.32 140.7L151.6 150.65C155.21 150.79 160.83 151.15 165.01 151.15H166.16C165.87 153.82 165.66 156.56 165.51 159.3C155.35 164.2 148 173.93 148 183.23C148 191.23 152.83 194.54 158.38 194.54C162.05 194.54 165.73 193.53 168.97 192.09L169.77 194.54L179.78 191.59L178.2 186.47C183.39 182.22 189.01 174.94 192.83 165.5C196.72 167.3 198.74 170.54 198.74 174.22C198.74 180.05 194.41 187.26 180 188.85L185.77 198C204 195.26 209.55 184.88 209.55 174.72C209.55 166.14 204 159.73 195.86 156.77ZM183.1 163.91C181.08 168.52 178.56 172.05 175.82 175.01C175.46 172.05 175.24 168.81 175.17 165.21C177.48 164.56 180.07 164.05 183.1 163.91ZM166.81 182.22C164.72 183.37 162.7 183.95 161.12 183.95C158.95 183.95 158.23 182.86 158.23 180.85C158.23 177.75 160.97 173.21 165.44 169.82C165.66 174.14 166.16 178.4 166.81 182.22Z" fill="#0F172A"/>
-
-    <!-- Extracted Dialogue Pill Bars -->
-    <rect x="226" y="140" width="142" height="20" rx="10" fill="#0F172A"/>
-    <rect x="226" y="175" width="90" height="20" rx="10" fill="url(#skyBar)"/>
-
-    <!-- Vibrant Sakura-Pink VN Next-Line Triangle -->
-    <path d="M349 180.5C347.7 178.6 349 176 351.3 176H364.7C367 176 368.3 178.6 367 180.5L360.3 189.8C359.2 191.4 356.8 191.4 355.7 189.8L349 180.5Z" fill="url(#dot)"/>
+  <g transform="rotate(-10 340 168)">
+    <g transform="translate(-18 24)">
+      <path d="M413.23 117.84 370.85 107.75C370.56 111.78 369.69 118.13 368.54 124.18H366.81C353.26 124.18 339.42 125.62 326.74 128.22L328.47 107.46C364.22 106.02 402.85 102.27 429.95 97.37L429.66 57.3C397.08 65.37 367.96 68.83 333.95 69.98L336.25 57.87C337.41 52.97 338.56 47.78 340.58 41.15L295.6 40C295.89 45.77 295.32 53.55 294.74 59.32L293.3 70.85H286.38C265.91 70.85 240.54 68.25 230.16 66.81L231.32 106.59C245.73 107.17 268.22 108.61 284.94 108.61H289.55C288.4 119.28 287.53 130.23 286.95 141.19C246.31 160.79 216.9 199.71 216.9 236.9C216.9 268.9 236.22 282.16 258.41 282.16C273.12 282.16 287.82 278.13 300.79 272.36L303.96 282.16L344.04 270.34L337.69 249.87C358.45 232.86 380.94 203.75 396.22 165.98C411.78 173.19 419.86 186.16 419.86 200.86C419.86 224.22 402.56 253.05 344.9 259.39L367.96 296C440.9 285.05 463.1 243.53 463.1 202.88C463.1 168.58 440.9 142.92 408.32 131.1ZM357.3 159.64C349.23 178.09 339.14 192.22 328.18 204.04C326.74 192.22 325.87 179.24 325.59 164.83C334.81 162.23 345.19 160.22 357.3 159.64ZM292.14 232.86C283.78 237.48 275.71 239.78 269.37 239.78C260.72 239.78 257.84 235.46 257.84 227.39C257.84 214.99 268.79 196.83 286.67 183.28C287.53 200.58 289.55 217.59 292.14 232.86Z" fill="#020617" fill-opacity="0.60"/>
+    </g>
+    <g transform="translate(-9 13)">
+      <path d="M413.23 117.84 370.85 107.75C370.56 111.78 369.69 118.13 368.54 124.18H366.81C353.26 124.18 339.42 125.62 326.74 128.22L328.47 107.46C364.22 106.02 402.85 102.27 429.95 97.37L429.66 57.3C397.08 65.37 367.96 68.83 333.95 69.98L336.25 57.87C337.41 52.97 338.56 47.78 340.58 41.15L295.6 40C295.89 45.77 295.32 53.55 294.74 59.32L293.3 70.85H286.38C265.91 70.85 240.54 68.25 230.16 66.81L231.32 106.59C245.73 107.17 268.22 108.61 284.94 108.61H289.55C288.4 119.28 287.53 130.23 286.95 141.19C246.31 160.79 216.9 199.71 216.9 236.9C216.9 268.9 236.22 282.16 258.41 282.16C273.12 282.16 287.82 278.13 300.79 272.36L303.96 282.16L344.04 270.34L337.69 249.87C358.45 232.86 380.94 203.75 396.22 165.98C411.78 173.19 419.86 186.16 419.86 200.86C419.86 224.22 402.56 253.05 344.9 259.39L367.96 296C440.9 285.05 463.1 243.53 463.1 202.88C463.1 168.58 440.9 142.92 408.32 131.1ZM357.3 159.64C349.23 178.09 339.14 192.22 328.18 204.04C326.74 192.22 325.87 179.24 325.59 164.83C334.81 162.23 345.19 160.22 357.3 159.64ZM292.14 232.86C283.78 237.48 275.71 239.78 269.37 239.78C260.72 239.78 257.84 235.46 257.84 227.39C257.84 214.99 268.79 196.83 286.67 183.28C287.53 200.58 289.55 217.59 292.14 232.86Z" fill="url(#dkDepth)"/>
+    </g>
+    <g transform="translate(-4.5 6.5)">
+      <path d="M413.23 117.84 370.85 107.75C370.56 111.78 369.69 118.13 368.54 124.18H366.81C353.26 124.18 339.42 125.62 326.74 128.22L328.47 107.46C364.22 106.02 402.85 102.27 429.95 97.37L429.66 57.3C397.08 65.37 367.96 68.83 333.95 69.98L336.25 57.87C337.41 52.97 338.56 47.78 340.58 41.15L295.6 40C295.89 45.77 295.32 53.55 294.74 59.32L293.3 70.85H286.38C265.91 70.85 240.54 68.25 230.16 66.81L231.32 106.59C245.73 107.17 268.22 108.61 284.94 108.61H289.55C288.4 119.28 287.53 130.23 286.95 141.19C246.31 160.79 216.9 199.71 216.9 236.9C216.9 268.9 236.22 282.16 258.41 282.16C273.12 282.16 287.82 278.13 300.79 272.36L303.96 282.16L344.04 270.34L337.69 249.87C358.45 232.86 380.94 203.75 396.22 165.98C411.78 173.19 419.86 186.16 419.86 200.86C419.86 224.22 402.56 253.05 344.9 259.39L367.96 296C440.9 285.05 463.1 243.53 463.1 202.88C463.1 168.58 440.9 142.92 408.32 131.1ZM357.3 159.64C349.23 178.09 339.14 192.22 328.18 204.04C326.74 192.22 325.87 179.24 325.59 164.83C334.81 162.23 345.19 160.22 357.3 159.64ZM292.14 232.86C283.78 237.48 275.71 239.78 269.37 239.78C260.72 239.78 257.84 235.46 257.84 227.39C257.84 214.99 268.79 196.83 286.67 183.28C287.53 200.58 289.55 217.59 292.14 232.86Z" fill="#67E8F9"/>
+    </g>
+    <path d="M413.23 117.84 370.85 107.75C370.56 111.78 369.69 118.13 368.54 124.18H366.81C353.26 124.18 339.42 125.62 326.74 128.22L328.47 107.46C364.22 106.02 402.85 102.27 429.95 97.37L429.66 57.3C397.08 65.37 367.96 68.83 333.95 69.98L336.25 57.87C337.41 52.97 338.56 47.78 340.58 41.15L295.6 40C295.89 45.77 295.32 53.55 294.74 59.32L293.3 70.85H286.38C265.91 70.85 240.54 68.25 230.16 66.81L231.32 106.59C245.73 107.17 268.22 108.61 284.94 108.61H289.55C288.4 119.28 287.53 130.23 286.95 141.19C246.31 160.79 216.9 199.71 216.9 236.9C216.9 268.9 236.22 282.16 258.41 282.16C273.12 282.16 287.82 278.13 300.79 272.36L303.96 282.16L344.04 270.34L337.69 249.87C358.45 232.86 380.94 203.75 396.22 165.98C411.78 173.19 419.86 186.16 419.86 200.86C419.86 224.22 402.56 253.05 344.9 259.39L367.96 296C440.9 285.05 463.1 243.53 463.1 202.88C463.1 168.58 440.9 142.92 408.32 131.1ZM357.3 159.64C349.23 178.09 339.14 192.22 328.18 204.04C326.74 192.22 325.87 179.24 325.59 164.83C334.81 162.23 345.19 160.22 357.3 159.64ZM292.14 232.86C283.78 237.48 275.71 239.78 269.37 239.78C260.72 239.78 257.84 235.46 257.84 227.39C257.84 214.99 268.79 196.83 286.67 183.28C287.53 200.58 289.55 217.59 292.14 232.86Z" fill="#FFFFFF"/>
   </g>
 </svg>

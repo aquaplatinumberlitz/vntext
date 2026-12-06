@@ -172,10 +172,10 @@ mod tests {
         for (dark, bright) in idle.iter().zip(active.iter()) {
             for icon in [dark, bright] {
                 assert_eq!(icon.data.len() as i32, icon.width * icon.height * 4);
-                // a corner is clear, the popped-out text card is solid white: alpha, red, green, blue
+                // a corner is clear, the giant Hiragana glyph at the center is solid white: alpha, red, green, blue
                 assert_eq!(icon.data[0], 0);
-                let card = ((icon.height / 4 * icon.width + icon.width / 4) * 4) as usize;
-                assert_eq!(icon.data[card..card + 4], [0xff, 0xff, 0xff, 0xff]);
+                let glyph = ((icon.height / 2 * icon.width + icon.width / 2) * 4) as usize;
+                assert_eq!(icon.data[glyph..glyph + 4], [0xff, 0xff, 0xff, 0xff]);
             }
             // upper-left background lights up from dark indigo to bright sky blue while reading
             let bg = ((dark.height * 3 / 16 * dark.width + dark.width * 3 / 16) * 4) as usize;
