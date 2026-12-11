@@ -43,14 +43,20 @@ const STYLE: &str = "
 .vntext-launcher list row:hover { background: #252f40; }
 .vntext-launcher button { min-height: 24px; padding: 5px 12px; border-radius: 7px; background: #293548; color: #e6edf7; border: none; box-shadow: none; }
 .vntext-launcher button:hover { background: #35455c; }
-.vntext-launcher button.suggested-action { background: #e0a458; }
-.vntext-launcher button.suggested-action label { color: #171b24; font-weight: bold; }
+.vntext-launcher button.suggested-action { background: #38bdf8; }
+.vntext-launcher button.suggested-action:hover { background: #7dd3fc; }
+.vntext-launcher button.suggested-action label { color: #0b1120; font-weight: bold; }
 .vntext-launcher button:disabled { opacity: 0.45; }
 .vntext-launcher dropdown button { background: #252f40; border: 1px solid #354155; }
 .vntext-launcher popover contents, .vntext-launcher popover listview { background: #18202d; color: #e6edf7; }
 .vntext-launcher .card { background: #18202d; border: 1px solid #354155; border-radius: 10px; padding: 16px; }
-.vntext-launcher .state { color: #e0a458; font-size: 12px; }
-.vntext-launcher switch:checked { background: #e0a458; }
+.vntext-launcher .state { color: #38bdf8; font-size: 12px; }
+.vntext-launcher .state.state-ok { color: #38bdf8; }
+.vntext-launcher .state.state-warn { color: #fbbf24; }
+.vntext-launcher .state.state-err { color: #fb7185; }
+.vntext-launcher .check-ok { color: #38bdf8; }
+.vntext-launcher .check-err { color: #fb7185; }
+.vntext-launcher switch:checked { background: #38bdf8; }
 .vntext-launcher scrollbar slider { min-width: 6px; min-height: 6px; margin: 0; border: none; }
 ";
 /// Languages to translate to: the code the translators take, and its name.
@@ -116,8 +122,27 @@ fn fresh_for(chosen: Option<(Service, bool)>) -> Options {
     Options { translate: true, to: "vi".to_string(), via, web: false }
 }
 
+fn service_ready(service: Service) -> bool {
+    let setup = translate::setup(service);
+    match service {
+        Service::Google => true,
+        Service::Local => !setup.model.is_empty(),
+        _ => !setup.key.is_empty(),
+    }
+}
+
+fn service_menu_label(known: &translate::Known, setup: &translate::Setup) -> String {
+    if known.service == Service::Local && setup.model.is_empty() {
+        "Local LLM (chưa cấu hình)".to_string()
+    } else if known.service.keyed() && setup.key.is_empty() {
+        format!("{} (chưa có key)", known.label)
+    } else {
+        known.label.to_string()
+    }
+}
+
 fn fresh() -> Options {
-    fresh_for(translate::explicit().map(|service| (service, !service.keyed() || !translate::setup(service).key.is_empty())))
+    fresh_for(translate::explicit().map(|service| (service, service_ready(service))))
 }
 
 /// The file of options: a JSON object with the options of each game, by the
@@ -151,7 +176,9 @@ enum Kind {
     /// a profile reads it, named so
     Profile(String),
     Unknown,
-    /// the process could not be looked into
+    /// `/proc/<pid>/mem` refused access, with the diagnosed cause
+    Denied(mem::AccessDenied),
+    /// the process could not be looked into for another reason
     Failed(String),
 }
 
@@ -161,23 +188,98 @@ impl Kind {
             Kind::Looking => "Đang nhận diện…".to_string(),
             Kind::Profile(_) => "Trích text trực tiếp".to_string(),
             Kind::Unknown => "Chưa nhận diện · có thể đọc từ ảnh".to_string(),
+            Kind::Denied(mem::AccessDenied::PtraceScope(_)) => "Bị chặn đọc bộ nhớ · mở Kiểm tra hệ thống để cấp quyền".to_string(),
+            Kind::Denied(mem::AccessDenied::NonDumpable) => "Tiến trình tự khoá đọc bộ nhớ (non-dumpable)".to_string(),
+            Kind::Denied(mem::AccessDenied::DifferentUser { .. }) => "Tiến trình chạy dưới người dùng khác".to_string(),
+            Kind::Denied(mem::AccessDenied::Other) => "Bị từ chối đọc bộ nhớ game".to_string(),
             Kind::Failed(e) => e.clone(),
+        }
+    }
+
+    fn state_class(&self) -> &'static str {
+        match self {
+            Kind::Profile(_) => "state-ok",
+            Kind::Looking | Kind::Unknown => "state-warn",
+            Kind::Denied(_) | Kind::Failed(_) => "state-err",
         }
     }
 }
 
-/// What a game that cannot be looked into because of the system's permissions says.
-const DENIED: &str = "bị từ chối đọc bộ nhớ game, xem mục kiểm tra ở trên";
+fn apply_state_class(label: &gtk4::Label, kind: &Kind) {
+    for class in ["state-ok", "state-warn", "state-err"] {
+        label.remove_css_class(class);
+    }
+    label.add_css_class(kind.state_class());
+}
+
+fn action_note(kind: &Kind, game: &str) -> (&'static str, Option<String>) {
+    match kind {
+        Kind::Profile(_) => (
+            "Hiện phụ đề",
+            Some("Trích text trực tiếp từ game. Sau khi bắt đầu, quay lại cửa sổ game để thấy dải phụ đề.".to_string()),
+        ),
+        Kind::Looking => ("Đang nhận engine…", None),
+        Kind::Denied(mem::AccessDenied::PtraceScope(value)) => (
+            "Hiện phụ đề bằng OCR",
+            Some(format!("Hệ thống đang chặn đọc bộ nhớ (ptrace_scope = {value}). Mở Kiểm tra hệ thống bên dưới để bấm \"Cho phép\", hoặc đọc khung thoại bằng OCR offline.")),
+        ),
+        Kind::Denied(mem::AccessDenied::NonDumpable) => {
+            if game.to_ascii_lowercase().contains("ryujinx") {
+                (
+                    "Hiện phụ đề bằng OCR",
+                    Some("Ryujinx 1.4+ mặc định tắt đọc bộ nhớ (PR_SET_DUMPABLE=0). Chạy lại Ryujinx kèm cờ --core-dumps để trích text trực tiếp, hoặc đọc bằng OCR offline.".to_string()),
+                )
+            } else {
+                (
+                    "Hiện phụ đề bằng OCR",
+                    Some("Tiến trình này tự tắt đọc bộ nhớ (non-dumpable / sandbox). Tắt chế độ khoá bộ nhớ để trích trực tiếp, hoặc đọc khung thoại bằng OCR offline.".to_string()),
+                )
+            }
+        }
+        Kind::Denied(mem::AccessDenied::DifferentUser { target, mine }) => (
+            "Hiện phụ đề bằng OCR",
+            Some(format!("Game đang chạy dưới UID {target} khác với vntext (UID {mine}). Chạy cùng người dùng để trích trực tiếp, hoặc dùng OCR offline.")),
+        ),
+        Kind::Denied(mem::AccessDenied::Other) => (
+            "Hiện phụ đề bằng OCR",
+            Some("Không đọc được bộ nhớ của tiến trình này. Mở Kiểm tra hệ thống để chép thông tin chẩn đoán, hoặc đọc khung thoại bằng OCR offline.".to_string()),
+        ),
+        Kind::Unknown | Kind::Failed(_) => (
+            "Hiện phụ đề bằng OCR",
+            Some("Vào đoạn thoại rồi thử Nhận diện lại nếu game vừa nạp. Lần đầu dùng OCR sẽ hỏi khoanh khung thoại (mặc định chạy MeikiOCR offline, không cần key); tool tự nhận diện lại sau mỗi 30 giây.".to_string()),
+        ),
+    }
+}
 
 fn recognise(pid: u32) -> Kind {
+    let comm = mem::name(pid);
     match mem::Proc::open(pid) {
-        Ok(p) => engines::detect(&p).map_or(Kind::Unknown, |engine| {
-            let name = engine.name();
-            eprintln!("engine for process {pid}: {name}");
-            Kind::Profile(name)
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Kind::Failed(DENIED.to_string()),
-        Err(e) => Kind::Failed(format!("không mở được tiến trình: {e}")),
+        Ok(p) => match engines::detect(&p) {
+            Some(engine) => {
+                let name = engine.name();
+                let msg = format!("engine for process {pid} ({comm}): {name}");
+                eprintln!("{msg}");
+                doctor::log(&msg);
+                Kind::Profile(name)
+            }
+            None => {
+                doctor::log(&format!("no engine matched process {pid} ({comm})"));
+                Kind::Unknown
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            let reason = mem::diagnose_denied(pid);
+            let msg = format!("memory access denied for process {pid} ({comm}): {reason:?} ({})", mem::proc_debug_info(pid));
+            eprintln!("{msg}");
+            doctor::log(&msg);
+            Kind::Denied(reason)
+        }
+        Err(e) => {
+            let msg = format!("cannot open process {pid} ({comm}): {e}");
+            eprintln!("{msg}");
+            doctor::log(&msg);
+            Kind::Failed(format!("không mở được tiến trình: {e}"))
+        }
     }
 }
 
@@ -231,6 +333,7 @@ struct Launcher {
     checks: gtk4::Box,
     inspector: gtk4::Expander,
     checked: (Sender<doctor::Env>, Receiver<doctor::Env>),
+    last_env: RefCell<Option<doctor::Env>>,
     allowed: (Sender<Result<(), String>>, Receiver<Result<(), String>>),
     /// the processes whose window is a Wayland one, as the last check found them
     wayland: RefCell<Vec<u32>>,
@@ -339,7 +442,7 @@ impl Launcher {
         let (title, detail) = (label(title, &["heading"]), label(&game, &["dim-label", "caption"]));
         title.set_lines(2);
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        let state = label(&Kind::Looking.said(), &["state"]);
+        let state = label(&Kind::Looking.said(), &["state", Kind::Looking.state_class()]);
         content.append(&title);
         content.append(&detail);
         content.append(&state);
@@ -362,24 +465,33 @@ impl Launcher {
         for (pid, kind) in looked {
             if let Some(row) = self.rows.borrow().iter().find(|r| r.pid == pid) {
                 row.state.set_text(&kind.said());
+                apply_state_class(&row.state, &kind);
                 row.detail.set_text(&match &kind {
                     Kind::Profile(engine) => format!("{} · {engine}", row.game),
                     _ => row.game.clone(),
                 });
+                if matches!(kind, Kind::Denied(mem::AccessDenied::PtraceScope(_))) {
+                    self.inspector.set_expanded(true);
+                }
                 self.kinds.borrow_mut().insert(pid, kind);
             }
         }
         if let Some(env) = self.checked.1.try_iter().last() {
             *self.wayland.borrow_mut() = env.wayland_pids.clone();
             self.show_checks(&env);
+            *self.last_env.borrow_mut() = Some(env);
         }
         if let Some(allowed) = self.allowed.1.try_iter().last() {
             match allowed {
                 Ok(()) => {
+                    doctor::log("allow_ptrace succeeded");
                     self.status.set_text("Đã cho phép trích text từ bộ nhớ game.");
                     self.recognise_again();
                 }
-                Err(e) => self.status.set_text(&e),
+                Err(e) => {
+                    doctor::log(&format!("allow_ptrace failed: {e}"));
+                    self.status.set_text(&e);
+                }
             }
             self.check();
         }
@@ -425,22 +537,27 @@ impl Launcher {
     }
 
     /// Lists what is wrong with the machine, how to put it right, and a
-    /// button where one can.
+    /// button where one can; stays accessible even when every check passes.
     fn show_checks(self: &Rc<Self>, env: &doctor::Env) {
         while let Some(old) = self.checks.first_child() {
             self.checks.remove(&old);
         }
-        let wrong: Vec<doctor::Check> = doctor::checks(env).into_iter().filter(|c| !c.ok).collect();
-        self.inspector.set_visible(!wrong.is_empty());
-        self.inspector.set_label(Some(&format!("Chi tiết kiểm tra · {} mục cần xem", wrong.len())));
+        let all = doctor::checks(env);
+        let (passed, wrong): (Vec<doctor::Check>, Vec<doctor::Check>) = all.into_iter().partition(|c| c.ok);
+        self.inspector.set_visible(true);
+        if wrong.is_empty() {
+            self.inspector.set_label(Some("Kiểm tra hệ thống · Mọi thứ ổn"));
+        } else {
+            self.inspector.set_label(Some(&format!("Kiểm tra hệ thống · {} mục cần xem", wrong.len())));
+        }
         if wrong.iter().any(|check| check.allowable || check.name == "Dải nổi" || check.name == "Cửa sổ X11 (XWayland)") {
             self.inspector.set_expanded(true);
         }
         for check in wrong {
             let block = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
             block.add_css_class("card");
-            margins(&block, 8, 0);
-            block.append(&label(check.name, &["heading"]));
+            margins(&block, 4, 0);
+            block.append(&label(check.name, &["heading", "check-err"]));
             block.append(&label(&check.said, &[]));
             block.append(&label(&check.fix, &["dim-label"]));
             if check.allowable {
@@ -451,6 +568,77 @@ impl Launcher {
                 block.append(&allow);
             }
             self.checks.append(&block);
+        }
+        if !passed.is_empty() {
+            let ok_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+            ok_box.add_css_class("card");
+            margins(&ok_box, 4, 0);
+            let names: Vec<&str> = passed.iter().map(|c| c.name).collect();
+            ok_box.append(&label("Đã sẵn sàng", &["heading", "check-ok"]));
+            ok_box.append(&label(&names.join(" · "), &["dim-label", "caption"]));
+            self.checks.append(&ok_box);
+        }
+        let tools = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        margins(&tools, 4, 0);
+        let copy = gtk4::Button::with_label("Chép thông tin chẩn đoán");
+        copy.set_tooltip_text(Some("Chép trạng thái hệ thống, danh sách tiến trình và log gần nhất (không gồm API key hay lời thoại)"));
+        let launcher = self.clone();
+        copy.connect_clicked(move |_| launcher.copy_diagnostics());
+        let recheck = gtk4::Button::with_label("Kiểm tra lại");
+        let launcher = self.clone();
+        recheck.connect_clicked(move |_| launcher.check());
+        tools.append(&copy);
+        tools.append(&recheck);
+        self.checks.append(&tools);
+    }
+
+    fn diagnostics_report(&self) -> String {
+        let mut out = format!("vntext {}\n", env!("CARGO_PKG_VERSION"));
+        out.push_str(&format!(
+            "session={} desktop={}\n",
+            std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unset".to_string()),
+            std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "unset".to_string()),
+        ));
+        out.push_str("\n== Kiểm tra hệ thống ==\n");
+        if let Some(env) = self.last_env.borrow().as_ref() {
+            out.push_str(&doctor::report(env).0);
+        } else {
+            out.push_str("(đang kiểm tra)\n");
+        }
+        out.push_str("\n== Cửa sổ đang thấy ==\n");
+        let rows = self.rows.borrow();
+        if rows.is_empty() {
+            out.push_str("(không có)\n");
+        } else {
+            for row in rows.iter() {
+                let kind = self.kind_of(row.pid);
+                let extra = if matches!(kind, Kind::Denied(_) | Kind::Failed(_)) {
+                    format!(" [{}]", mem::proc_debug_info(row.pid))
+                } else {
+                    String::new()
+                };
+                out.push_str(&format!("- pid={} proc={} kind={kind:?}{extra}\n", row.pid, row.game));
+            }
+        }
+        out.push_str(&format!("\n== Log gần nhất ({}) ==\n", doctor::log_path().display()));
+        let tail = doctor::tail_log(40);
+        if tail.is_empty() {
+            out.push_str("(chưa có log)\n");
+        } else {
+            out.push_str(&tail);
+            out.push('\n');
+        }
+        out
+    }
+
+    fn copy_diagnostics(&self) {
+        let report = self.diagnostics_report();
+        match doctor::copy_to_clipboard(&report) {
+            Ok(()) => self.status.set_text("Đã chép thông tin chẩn đoán vào clipboard."),
+            Err(_) => {
+                gtk4::prelude::WidgetExt::clipboard(&self.window).set_text(&report);
+                self.status.set_text("Đã chép thông tin chẩn đoán (clipboard GTK).");
+            }
         }
     }
 
@@ -477,7 +665,13 @@ impl Launcher {
 
     /// Looks into the games that could not be looked into before.
     fn recognise_again(self: &Rc<Self>) {
-        let pids: Vec<u32> = self.rows.borrow().iter().map(|r| r.pid).filter(|pid| matches!(self.kind_of(*pid), Kind::Failed(_))).collect();
+        let pids: Vec<u32> = self
+            .rows
+            .borrow()
+            .iter()
+            .map(|r| r.pid)
+            .filter(|pid| matches!(self.kind_of(*pid), Kind::Denied(_) | Kind::Failed(_)))
+            .collect();
         for pid in pids {
             self.recognise(pid);
         }
@@ -491,6 +685,7 @@ impl Launcher {
         self.kinds.borrow_mut().remove(&pid);
         if let Some(row) = self.rows.borrow().iter().find(|r| r.pid == pid) {
             row.state.set_text(&Kind::Looking.said());
+            apply_state_class(&row.state, &Kind::Looking);
         }
         let found = self.found.0.clone();
         thread::spawn(move || {
@@ -514,16 +709,11 @@ impl Launcher {
         self.options.set_sensitive(true);
         let kind = self.kind_of(row.pid);
         self.again.set_sensitive(kind != Kind::Looking);
-        let (text, note) = match &kind {
-            Kind::Profile(_) => ("Hiện phụ đề", Some("Trích text trực tiếp từ game. Sau khi bắt đầu, quay lại cửa sổ game để thấy dải phụ đề.")),
-            Kind::Looking => ("Đang nhận engine…", None),
-            Kind::Failed(error) if error == DENIED => ("Hiện phụ đề bằng OCR", Some("Chưa có quyền trích text trực tiếp. Mở Chi tiết kiểm tra để cấp quyền, hoặc đọc khung thoại bằng OCR offline.")),
-            _ => ("Hiện phụ đề bằng OCR", Some("Vào đoạn thoại rồi thử Nhận diện lại nếu game vừa nạp. Lần đầu dùng OCR sẽ hỏi khoanh khung thoại (mặc định chạy MeikiOCR offline, không cần key); tool tự nhận diện lại sau mỗi 30 giây.")),
-        };
+        let (text, note) = action_note(&kind, &row.game);
         self.start.set_label(text);
         self.start.set_sensitive(kind != Kind::Looking);
         self.note.set_visible(note.is_some());
-        self.note.set_text(note.unwrap_or_default());
+        self.note.set_text(note.as_deref().unwrap_or_default());
         // the widgets are filled only when the game changes: the reader may be in the middle of choosing
         if self.options.widget_name() == row.game {
             return;
@@ -539,12 +729,12 @@ impl Launcher {
         self.translated();
     }
 
-    /// The services as the reader can choose them; one without the key it
-    /// needs says so.
+    /// The services as the reader can choose them; one without the key or
+    /// model it needs says so.
     fn services(&self) {
         let names: Vec<String> = translate::SERVICES
             .iter()
-            .map(|k| if k.service.keyed() && translate::setup(k.service).key.is_empty() { format!("{} (chưa có key)", k.label) } else { k.label.to_string() })
+            .map(|k| service_menu_label(k, &translate::setup(k.service)))
             .collect();
         let at = self.service.selected();
         self.service.set_model(Some(&gtk4::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>())));
@@ -585,6 +775,7 @@ impl Launcher {
             return;
         }
         let args = self.chosen().command(pid, matches!(kind, Kind::Profile(_)));
+        doctor::log(&format!("starting reader: vntext {}", args.join(" ")));
         let spawned = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
             let mut command = Command::new(exe);
             command.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -599,7 +790,10 @@ impl Launcher {
         });
         let mut child = match spawned {
             Ok(child) => child,
-            Err(e) => return self.status.set_text(&format!("Không chạy được phần đọc: {e}")),
+            Err(e) => {
+                doctor::log(&format!("failed to start reader: {e}"));
+                return self.status.set_text(&format!("Không chạy được phần đọc: {e}"));
+            }
         };
         // One strip at a time. The window can be brought back from the tray
         // while a game is read; reading again then takes the place of the
@@ -619,10 +813,17 @@ impl Launcher {
                 eprintln!("{line}");
                 let line = plain(&line);
                 if !line.is_empty() {
+                    // Skip noisy passage index markers like `[#12]` in the rolling log.
+                    if !(line.starts_with('[') && line.ends_with(']')) {
+                        doctor::log(&format!("reader[{reader}]: {line}"));
+                    }
                     last = line;
                 }
             }
             let failed = child.wait().map_or(true, |status| !status.success());
+            if failed {
+                doctor::log(&format!("reader[{reader}] exited with failure: {last}"));
+            }
             let _ = ended.send(Exit { pid, reader, error: failed.then_some(last) });
         });
     }
@@ -684,9 +885,9 @@ fn build(main: glib::MainLoop, tray: Option<ksni::blocking::Handle<tray::Tray>>,
     heading.append(&again);
     page.append(&heading);
     let checks = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-    let inspector = gtk4::Expander::new(Some("Chi tiết kiểm tra"));
+    let inspector = gtk4::Expander::new(Some("Kiểm tra hệ thống"));
     inspector.set_child(Some(&checks));
-    inspector.set_visible(false);
+    inspector.set_visible(true);
     let list = gtk4::ListBox::new();
     list.set_selection_mode(gtk4::SelectionMode::Browse);
     list.add_css_class("boxed-list");
@@ -750,6 +951,7 @@ fn build(main: glib::MainLoop, tray: Option<ksni::blocking::Handle<tray::Tray>>,
         checks,
         inspector,
         checked: mpsc::channel(),
+        last_env: RefCell::new(None),
         wayland: RefCell::default(),
         allowed: mpsc::channel(),
         options,
@@ -965,5 +1167,22 @@ mod tests {
         assert_eq!(Kind::Looking.said(), "Đang nhận diện…");
         assert_eq!(Kind::Profile("Escude".to_string()).said(), "Trích text trực tiếp");
         assert_eq!(Kind::Unknown.said(), "Chưa nhận diện · có thể đọc từ ảnh");
+        assert!(Kind::Denied(mem::AccessDenied::NonDumpable).said().contains("non-dumpable"));
+        let (_, ryu_note) = action_note(&Kind::Denied(mem::AccessDenied::NonDumpable), "Ryujinx");
+        assert!(ryu_note.as_deref().is_some_and(|n| n.contains("--core-dumps")));
+        let (_, ptrace_note) = action_note(&Kind::Denied(mem::AccessDenied::PtraceScope("1".to_string())), "game.exe");
+        assert!(ptrace_note.as_deref().is_some_and(|n| n.contains("ptrace_scope = 1")));
+    }
+
+    #[test]
+    fn local_llm_menu_label_reflects_setup() {
+        let local = Service::Local.known();
+        let unconfigured = translate::Setup { service: Service::Local, key: String::new(), model: String::new(), base: local.base.to_string() };
+        let configured = translate::Setup { model: "qwen2.5:7b".to_string(), ..unconfigured.clone() };
+        assert_eq!(service_menu_label(local, &unconfigured), "Local LLM (chưa cấu hình)");
+        assert_eq!(service_menu_label(local, &configured), "Local LLM (Ollama…)");
+        let claude = Service::Claude.known();
+        let no_key = translate::Setup { service: Service::Claude, key: String::new(), model: claude.model.to_string(), base: claude.base.to_string() };
+        assert_eq!(service_menu_label(claude, &no_key), "Claude (chưa có key)");
     }
 }

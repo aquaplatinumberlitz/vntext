@@ -424,10 +424,109 @@ fn find(target: &str) -> Result<Option<(bool, u32, String)>, String> {
     Ok(best.map(|((named, _), pid, cmdline)| (named, pid, cmdline)))
 }
 
+/// Why opening `/proc/<pid>/mem` returned `PermissionDenied`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum AccessDenied {
+    /// `kernel.yama.ptrace_scope` is non-zero (system-wide restriction).
+    PtraceScope(String),
+    /// Same UID and `ptrace_scope == 0`, yet `/proc/<pid>/mem` is owned by root:
+    /// the target process cleared `PR_SET_DUMPABLE` (e.g. Ryujinx 1.4+) or runs setcap/sandboxed.
+    NonDumpable,
+    /// The target process belongs to another user.
+    DifferentUser { target: u32, mine: u32 },
+    /// Another kernel, LSM, or sandbox denial.
+    Other,
+}
+
+fn parse_status_uid(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find(|line| line.starts_with("Uid:"))
+        .and_then(|line| {
+            let mut fields = line.split_whitespace().skip(1);
+            let real = fields.next()?.parse::<u32>().ok()?;
+            Some(fields.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(real))
+        })
+}
+
+fn classify_denied(ptrace_scope: Option<&str>, target_uid: Option<u32>, mem_owner: Option<u32>, my_uid: u32) -> AccessDenied {
+    if let Some(value) = ptrace_scope.map(str::trim).filter(|v| !v.is_empty() && *v != "0") {
+        return AccessDenied::PtraceScope(value.to_string());
+    }
+    if let Some(target) = target_uid.filter(|&uid| uid != my_uid) {
+        return AccessDenied::DifferentUser { target, mine: my_uid };
+    }
+    if my_uid != 0 && mem_owner == Some(0) {
+        return AccessDenied::NonDumpable;
+    }
+    AccessDenied::Other
+}
+
+/// Inspects kernel/proc metadata to explain why reading `pid`'s memory was refused.
+pub fn diagnose_denied(pid: u32) -> AccessDenied {
+    let ptrace = fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").ok();
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok();
+    let target_uid = status.as_deref().and_then(parse_status_uid);
+    let mem_owner = fs::metadata(format!("/proc/{pid}/mem")).ok().map(|m| m.uid());
+    let my_uid = unsafe { libc::geteuid() };
+    classify_denied(ptrace.as_deref(), target_uid, mem_owner, my_uid)
+}
+
+/// Compact one-line `/proc` permission snapshot for diagnostics reports.
+pub fn proc_debug_info(pid: u32) -> String {
+    let ptrace = fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| "none".to_string());
+    let target_uid = fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|s| parse_status_uid(&s))
+        .map(|u| u.to_string())
+        .unwrap_or_else(|| "?".to_string());
+    let mem_owner = fs::metadata(format!("/proc/{pid}/mem"))
+        .ok()
+        .map(|m| m.uid().to_string())
+        .unwrap_or_else(|| "?".to_string());
+    let my_uid = unsafe { libc::geteuid() };
+    format!("uid={target_uid} me={my_uid} mem_owner={mem_owner} ptrace_scope={ptrace}")
+}
+
+/// Actionable CLI hint when `Proc::open(pid)` fails with `PermissionDenied`.
+pub fn denied_cli_hint(pid: u32, reason: &AccessDenied) -> String {
+    match reason {
+        AccessDenied::PtraceScope(value) => {
+            format!("\nkernel.yama.ptrace_scope = {value} blocks reading another process's memory; run `vntext doctor` for how to allow it")
+        }
+        AccessDenied::NonDumpable => {
+            if name(pid).to_ascii_lowercase().contains("ryujinx") {
+                "\ntarget process disabled memory inspection (PR_SET_DUMPABLE=0, default in Ryujinx 1.4+); restart Ryujinx with `--core-dumps`, or use `vntext ocr`".to_string()
+            } else {
+                "\ntarget process disabled memory inspection (PR_SET_DUMPABLE=0 / setcap / sandbox); launch it dumpable or use `vntext ocr`".to_string()
+            }
+        }
+        AccessDenied::DifferentUser { target, mine } => {
+            format!("\ntarget process runs as uid {target}, while vntext runs as uid {mine}; use `vntext ocr` or run under the same user")
+        }
+        AccessDenied::Other => {
+            format!("\nreading another process's memory is not allowed here ({}); `vntext doctor` says how to check permissions", proc_debug_info(pid))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Seek, SeekFrom};
+
+    #[test]
+    fn access_denied_causes_are_distinguished() {
+        assert_eq!(classify_denied(Some("1\n"), Some(1000), Some(1000), 1000), AccessDenied::PtraceScope("1".to_string()));
+        assert_eq!(classify_denied(Some("0\n"), Some(1000), Some(0), 1000), AccessDenied::NonDumpable);
+        assert_eq!(classify_denied(None, Some(1000), Some(0), 1000), AccessDenied::NonDumpable);
+        assert_eq!(classify_denied(Some("0"), Some(1001), Some(1001), 1000), AccessDenied::DifferentUser { target: 1001, mine: 1000 });
+        assert_eq!(classify_denied(Some("0"), Some(1000), Some(1000), 1000), AccessDenied::Other);
+        assert_eq!(parse_status_uid("Name:\tRyujinx\nUid:\t1000\t1000\t1000\t1000\n"), Some(1000));
+    }
 
     #[test]
     fn shared_backing_is_found_without_pte_and_without_allocating_holes() {

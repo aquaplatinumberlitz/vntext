@@ -58,7 +58,7 @@ pub const SERVICES: [Known; 6] = [
     Known { service: Service::OpenAi, id: "openai", label: "OpenAI", key_var: "OPENAI_API_KEY", base: "https://api.openai.com/v1", model: "" },
     Known { service: Service::DeepSeek, id: "deepseek", label: "DeepSeek", key_var: "DEEPSEEK_API_KEY", base: "https://api.deepseek.com", model: "deepseek-chat" },
     Known { service: Service::Claude, id: "claude", label: "Claude", key_var: "ANTHROPIC_API_KEY", base: "https://api.anthropic.com/v1", model: "claude-opus-5-5" },
-    Known { service: Service::Local, id: "local", label: "Local", key_var: "", base: "http://127.0.0.1:11434/v1", model: "" },
+    Known { service: Service::Local, id: "local", label: "Local LLM (Ollama…)", key_var: "", base: "http://127.0.0.1:11434/v1", model: "" },
     Known { service: Service::Google, id: "google", label: "Google Dịch", key_var: "", base: "", model: "" },
 ];
 

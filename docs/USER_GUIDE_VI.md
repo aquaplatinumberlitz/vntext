@@ -28,8 +28,9 @@ trường hợp Linux đã bỏ các bảng trang của alias sau một thời g
 thêm vài giây ở lần nhận diện đó. Không cần chuyển sang OCR chỉ vì gặp trường
 hợp này.
 
-**Chi tiết kiểm tra** tự mở khi có vấn đề chặn dải nổi hoặc quyền đọc bộ nhớ.
-Những mục bổ sung nằm trong khung thu gọn, không che danh sách game.
+Với **Ryujinx 1.4+ trên Linux**, trình giả lập mặc định tắt đọc bộ nhớ (`PR_SET_DUMPABLE=0`). Cần chạy Ryujinx kèm cờ `--core-dumps` (ví dụ trong `Ryujinx.sh`) để `vntext` trích text trực tiếp; nếu không, tool sẽ báo rõ tiến trình `non-dumpable` và gợi ý dùng OCR offline.
+
+**Kiểm tra hệ thống** luôn hiển thị ngay dưới danh sách game (thu gọn khi mọi thứ ổn, tự bung khi có vấn đề chặn dải nổi hoặc quyền `ptrace`). Bên trong có nút **Chép thông tin chẩn đoán** để sao chép trạng thái máy, danh sách tiến trình và log gần nhất (không gồm API key hay lời thoại).
 **Thiết lập chung** chứa nút **Thêm vào menu ứng dụng**.
 
 Tuỳ chọn tự lưu theo tên ứng dụng: bật dịch, ngôn ngữ đích, nguồn dịch và
@@ -247,6 +248,7 @@ vntext auto  ryujinx --web --translate                       # không dải nổ
 | `~/.config/vntext/tts.json` | Endpoint A.I.VOICE2 và giọng/âm lượng/tự đọc/prepare theo từng game (mặc định tự nhận từ `~/.config/aivoice2-local/active.json`) |
 | `~/.local/share/vntext/dict.sqlite` | Các từ điển đã nhập |
 | `~/.local/share/vntext/ocr/` | Ba file model ONNX của MeikiOCR offline |
+| `~/.local/state/vntext/vntext.log` | Log chẩn đoán xoay vòng (~64 KB, không chứa API key hay lời thoại) |
 | `~/.cache/vntext/<ngôn ngữ>.tsv` | Bản dịch đã có |
 
 ## Game đã hỗ trợ

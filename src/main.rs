@@ -219,7 +219,11 @@ fn end_on_panic() {
 fn open(target: &str) -> Proc {
     let pid = mem::resolve(target).unwrap_or_else(|e| die(&e));
     Proc::open(pid).unwrap_or_else(|e| {
-        let hint = if e.kind() == std::io::ErrorKind::PermissionDenied { "\nreading another process's memory is not allowed here; `vntext doctor` says how to allow it" } else { "" };
+        let hint = if e.kind() == std::io::ErrorKind::PermissionDenied {
+            mem::denied_cli_hint(pid, &mem::diagnose_denied(pid))
+        } else {
+            String::new()
+        };
         die(&format!("cannot open pid {pid}: {e}{hint}"))
     })
 }

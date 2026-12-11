@@ -79,7 +79,8 @@ mục, chạy lại lệnh `./target/release/vntext install` tại vị trí m�
 ## 4. Kiểm game và nối giọng đọc
 
 Bạn mở game tới chỗ có thoại, chọn game → **Hiện phụ đề**. Nếu tool báo
-không đọc được bộ nhớ, xem khung **Chi tiết kiểm tra** / nút **Cho phép**.
+không đọc được bộ nhớ, xem khung **Kiểm tra hệ thống** / nút **Cho phép**
+(với Ryujinx 1.4+ trên Linux, chạy kèm `--core-dumps` vì trình giả lập mặc định tự khoá đọc bộ nhớ).
 Nút này hỏi mật khẩu và thay chính sách ptrace của hệ thống để các process
 cùng user đọc bộ nhớ nhau; chỉ bật khi bạn chấp nhận thay đổi đó. Không cần
 tắt quyền bảo vệ này chỉ để kiểm backend/Nghe thử TTS.

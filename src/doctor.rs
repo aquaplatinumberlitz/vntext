@@ -1,11 +1,18 @@
 //! What the machine needs for vntext to work, checked: each item says
 //! whether it is there, in a sentence, and how to put it right.
 
-use std::process::Command;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use crate::dict::store::Store;
 use crate::screen::X11;
-use crate::{translate, yomitan};
+use crate::{ocr, translate, yomitan};
+
+/// Maximum size of the rolling diagnostic log before it is trimmed.
+const MAX_LOG_BYTES: usize = 64 * 1024;
+const KEEP_LOG_BYTES: usize = 48 * 1024;
 
 /// The setting of the kernel that lets a program read the memory of another.
 const PTRACE: &str = "/proc/sys/kernel/yama/ptrace_scope";
@@ -208,6 +215,140 @@ pub fn run() {
     std::process::exit(if ok { 0 } else { 1 });
 }
 
+/// Rolling diagnostic log path (`$XDG_STATE_HOME/vntext/vntext.log`).
+pub fn log_path() -> PathBuf {
+    ocr::config_dir("XDG_STATE_HOME", ".local/state").join("vntext.log")
+}
+
+/// Strips ANSI escapes and redacts common API-key patterns before writing a log line.
+pub fn sanitize_log_line(raw: &str) -> String {
+    let mut clean = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            for c in chars.by_ref().skip(1) {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else if c != '\r' && c != '\n' {
+            clean.push(c);
+        }
+    }
+    redact_secrets(clean.trim())
+}
+
+fn redact_secrets(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &text[i..];
+        let prefix = if rest.starts_with("key=") {
+            Some(4)
+        } else if rest.starts_with("AIza") || rest.starts_with("sk-") {
+            Some(0)
+        } else {
+            None
+        };
+        if let Some(keep) = prefix {
+            out.push_str(&rest[..keep]);
+            out.push_str("[REDACTED]");
+            i += keep;
+            while i < bytes.len() && !matches!(bytes[i], b' ' | b'\t' | b'&' | b'"' | b'\'' | b',' | b')' | b']') {
+                i += 1;
+            }
+        } else {
+            let ch = rest.chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn timestamp() -> String {
+    let mut now = 0 as libc::time_t;
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    unsafe {
+        libc::time(&mut now);
+        if libc::localtime_r(&now, tm.as_mut_ptr()).is_null() {
+            return now.to_string();
+        }
+        let tm = tm.assume_init();
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec,
+        )
+    }
+}
+
+fn append_log(path: &Path, line: &str) {
+    let cleaned = sanitize_log_line(line);
+    if cleaned.is_empty() {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.len() as usize > MAX_LOG_BYTES {
+            if let Ok(bytes) = fs::read(path) {
+                let start = bytes.len().saturating_sub(KEEP_LOG_BYTES);
+                let cut = bytes[start..].iter().position(|&b| b == b'\n').map_or(start, |p| start + p + 1);
+                let _ = ocr::write_atomic(path, &bytes[cut..], true);
+            }
+        }
+    }
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "[{}] {cleaned}", timestamp());
+    }
+}
+
+fn read_tail(path: &Path, max_lines: usize) -> String {
+    let Ok(content) = fs::read_to_string(path) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = content.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].join("\n")
+}
+
+/// Appends one sanitized operational event line to the rolling diagnostic log.
+pub fn log(line: &str) {
+    append_log(&log_path(), line);
+}
+
+/// Reads the last `max_lines` entries of the rolling diagnostic log.
+pub fn tail_log(max_lines: usize) -> String {
+    read_tail(&log_path(), max_lines)
+}
+
+/// Copies `text` to the Wayland clipboard via `wl-copy`.
+pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    let mut child = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Không chạy được wl-copy: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(text.as_bytes()).map_err(|e| format!("Không ghi được clipboard: {e}"))?;
+    }
+    let output = child.wait_with_output().map_err(|e| format!("Lỗi wl-copy: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(if err.is_empty() { format!("wl-copy thoát mã {}", output.status) } else { err })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +442,22 @@ mod tests {
         assert!(failing(&Env { pw_play: true, tts: true, ..fine() }).is_empty());
         assert!(tts_configured(&serde_json::json!({"games": {"game.exe": {"voice": "v"}}})));
         assert!(!tts_configured(&serde_json::json!({"games": {"game.exe": {"voice": ""}}})));
+    }
+
+    #[test]
+    fn diagnostic_log_sanitizes_and_tails() {
+        assert_eq!(
+            sanitize_log_line("\x1b[33merror url=https://x?key=secret123&a=1 tok=AIzaSyAbc123 sk-live999\x1b[0m"),
+            "error url=https://x?key=[REDACTED]&a=1 tok=[REDACTED] [REDACTED]"
+        );
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("vntext-log-test-{}-{unique}.log", std::process::id()));
+        append_log(&path, "first event");
+        append_log(&path, "second event");
+        append_log(&path, "third event");
+        let tail = read_tail(&path, 2);
+        let _ = fs::remove_file(&path);
+        assert!(!tail.contains("first event"));
+        assert!(tail.contains("second event") && tail.contains("third event"));
     }
 }

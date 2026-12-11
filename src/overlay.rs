@@ -66,23 +66,23 @@ window.vntext, window.vntext-pick, window.vntext-ask { background: none; }
 .vntext scrollbar, .vntext-ask scrollbar { background: none; border: none; }
 .vntext .strip { border-radius: 10px; padding: 8px 14px; }
 .vntext .strip label { color: white; text-shadow: 0 0 3px black, 0 0 3px black; }
-.vntext .strip label.speaker { color: #e0a458; font-weight: bold; }
+.vntext .strip label.speaker { color: #ff8dc7; font-weight: bold; }
 .vntext .strip label.translation { color: #9ecbff; }
 .vntext .strip label.alone { color: white; }
 .vntext .strip label.pending { color: rgba(255, 255, 255, 0.5); }
 .vntext .strip label.source { font-size: 10px; color: rgba(255, 255, 255, 0.6); padding: 0 0 0 10px; text-shadow: none; }
-.vntext .strip label.source.pictures { color: #e0a458; }
+.vntext .strip label.source.pictures { color: #38bdf8; }
 .vntext .strip button.service { min-height: 0; min-width: 0; padding: 1px 6px; margin-left: 10px; border: none; box-shadow: none;
     border-radius: 4px; background: rgba(255, 255, 255, 0.16); }
 .vntext .strip button.service:hover { background: rgba(255, 255, 255, 0.35); }
 .vntext .strip button.service label { font-size: 10px; color: white; text-shadow: none; }
-.vntext .strip button.hint { min-height: 0; min-width: 0; padding: 2px 8px; border: none; box-shadow: none; border-radius: 4px; background: #e0a458; }
-.vntext .strip button.hint label { font-size: 11px; color: black; text-shadow: none; }
-.vntext .strip label.hinted { font-size: 12px; color: #e0a458; }
+.vntext .strip button.hint { min-height: 0; min-width: 0; padding: 2px 8px; border: none; box-shadow: none; border-radius: 4px; background: #38bdf8; }
+.vntext .strip button.hint label { font-size: 11px; color: #0b1120; text-shadow: none; }
+.vntext .strip label.hinted { font-size: 12px; color: #fbbf24; }
 .vntext .strip label.intro { color: white; }
-.vntext .strip button.understood { min-height: 0; padding: 2px 10px; border: none; box-shadow: none; border-radius: 4px; background: #e0a458; }
-.vntext .strip button.understood label { font-size: 12px; color: black; text-shadow: none; }
-.vntext .strip label.grip { color: #e0a458; padding: 0 8px; }
+.vntext .strip button.understood { min-height: 0; padding: 2px 10px; border: none; box-shadow: none; border-radius: 4px; background: #38bdf8; }
+.vntext .strip button.understood label { font-size: 12px; color: #0b1120; text-shadow: none; }
+.vntext .strip label.grip { color: #38bdf8; padding: 0 8px; }
 .vntext .meaning { background: rgba(30, 31, 40, 0.97); border: 1px solid #4a4c5c; border-radius: 8px; padding: 8px 10px; }
 .vntext .meaning scrolledwindow, .vntext .meaning viewport { background: none; }
 .vntext .meaning label { color: #d4d4d4; font-size: 14px; }
@@ -117,12 +117,12 @@ window.vntext, window.vntext-pick, window.vntext-ask { background: none; }
 .vntext-ask button.icon { background: #333; padding: 3px 6px; }
 .vntext-ask button.tab { background: #333; padding: 3px 9px; }
 .vntext-ask button.tab label { color: white; }
-.vntext-ask button.tab.on { background: #e0a458; }
-.vntext-ask button.tab.on label { color: black; }
+.vntext-ask button.tab.on { background: #38bdf8; }
+.vntext-ask button.tab.on label { color: #0b1120; }
 .vntext-ask entry { background: #2c2c2c; color: white; caret-color: white; border: 1px solid #555; box-shadow: none; min-height: 30px; }
 .vntext-ask entry image { color: #bbb; }
-.vntext-ask button { background: #e0a458; border: none; box-shadow: none; padding: 4px 16px; }
-.vntext-ask button label { color: black; font-size: 13px; }
+.vntext-ask button { background: #38bdf8; border: none; box-shadow: none; padding: 4px 16px; }
+.vntext-ask button label { color: #0b1120; font-size: 13px; }
 .vntext-ask button.icon image { color: white; }
 .vntext-ask .box dropdown button { background: #2c2c2c; border: 1px solid #555; padding: 2px 8px; }
 .vntext-ask .box dropdown button label, .vntext-ask .box dropdown button arrow { color: white; }
@@ -130,11 +130,11 @@ window.vntext, window.vntext-pick, window.vntext-ask { background: none; }
 .vntext-ask .box popover label, .vntext-ask .box popover image { color: white; }
 .vntext-ask popover row:hover, .vntext-ask popover row:selected { background: #505050; }
 .vntext-ask switch { background: #555; }
-.vntext-ask switch:checked { background: #e0a458; }
+.vntext-ask switch:checked { background: #38bdf8; }
 .vntext-ask scale trough { background: #555; }
-.vntext-ask scale highlight { background: #e0a458; }
+.vntext-ask scale highlight { background: #38bdf8; }
 .vntext-ask progressbar trough { background: #555; }
-.vntext-ask progressbar progress { background: #e0a458; }
+.vntext-ask progressbar progress { background: #38bdf8; }
 .vntext-ask .box list label { color: #e8e8e8; }
 .vntext-pick label { color: white; font-size: 20px; background: rgba(0, 0, 0, 0.8); padding: 8px 16px; border-radius: 8px; }
 .vntext .strip { border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 16px 20px; }
@@ -146,17 +146,17 @@ window.vntext, window.vntext-pick, window.vntext-ask { background: none; }
 .vntext .strip .panel-header label.panel-title { font-size: 13px; font-weight: bold; color: #aeb7c8; }
 .vntext .strip.collapsed { padding: 4px; }
 .vntext .strip button.restore { min-width: 36px; min-height: 36px; padding: 4px; }
-.vntext .strip.editing { border-color: #e0a458; }
+.vntext .strip.editing { border-color: #38bdf8; }
 .vntext .strip.editing .panel-header { opacity: 1; }
 .vntext .strip .layout-editor { padding: 5px 0; }
 .vntext .strip .layout-editor label { font-size: 12px; text-shadow: none; }
 .vntext .strip .layout-editor button { min-height: 22px; padding: 4px 8px; border: none; box-shadow: none; border-radius: 6px; background: #293548; color: #e6edf7; }
-.vntext .strip .layout-editor button.done { background: #e0a458; color: #171b24; }
-.vntext .strip .layout-editor button.done label { color: #171b24; }
+.vntext .strip .layout-editor button.done { background: #38bdf8; color: #0b1120; }
+.vntext .strip .layout-editor button.done label { color: #0b1120; }
 .vntext .strip .layout-editor scale trough { background: #3b485d; }
-.vntext .strip .layout-editor scale highlight { background: #e0a458; }
-.vntext .resize-handle { background: rgba(224, 164, 88, 0.4); border-radius: 3px; }
-.vntext .resize-handle:hover { background: #e0a458; }
+.vntext .strip .layout-editor scale highlight { background: #38bdf8; }
+.vntext .resize-handle { background: rgba(56, 189, 248, 0.42); border-radius: 3px; }
+.vntext .resize-handle:hover { background: #38bdf8; }
 .vntext .strip label.intro { font-size: 14px; }
 .vntext .strip label.source { font-size: 11px; padding: 0; color: #aeb7c8; }
 .vntext .strip label.caption, .vntext .strip label.hinted { font-size: 12px; text-shadow: none; }
@@ -171,7 +171,7 @@ window.vntext, window.vntext-pick, window.vntext-ask { background: none; }
 .vntext .strip label.caption { color: #aeb7c8; }
 .vntext .strip button.listen { min-width: 24px; min-height: 24px; padding: 5px; border-radius: 7px; background: #293548; color: #e6edf7; border: none; box-shadow: none; }
 .vntext .strip button.listen:hover { background: #3b4b64; }
-.vntext .strip button.listen.on { background: #e0a458; color: #171b24; }
+.vntext .strip button.listen.on { background: #38bdf8; color: #0b1120; }
 .vntext-menu contents { background: #18202d; color: #e6edf7; border: 1px solid #354155; border-radius: 10px; padding: 8px; }
 .vntext-menu button { min-height: 28px; padding: 4px 10px; background: #252f40; color: #e6edf7; border: none; box-shadow: none; }
 .vntext-menu button:hover { background: #354155; }
@@ -184,10 +184,10 @@ window.vntext, window.vntext-pick, window.vntext-ask { background: none; }
 .vntext-ask .box button { min-height: 24px; min-width: 24px; padding: 5px 10px; border-radius: 7px; background: #293548; color: #e6edf7; }
 .vntext-ask .box button label { color: #e6edf7; }
 .vntext-ask .box button:hover { background: #35455c; }
-.vntext-ask .box button.on, .vntext-ask .box button.suggested-action { background: #e0a458; color: #171b24; }
-.vntext-ask .box button.on label, .vntext-ask .box button.suggested-action label { color: #171b24; }
+.vntext-ask .box button.on, .vntext-ask .box button.suggested-action { background: #38bdf8; color: #0b1120; }
+.vntext-ask .box button.on label, .vntext-ask .box button.suggested-action label { color: #0b1120; }
 .vntext-ask .box button.swatch { padding: 0; border-radius: 16px; }
-.vntext-ask .box button.swatch.on { border-color: #e0a458; }
+.vntext-ask .box button.swatch.on { border-color: #38bdf8; }
 .vntext-ask .box entry { background: #111824; border-color: #3b485d; border-radius: 6px; }
 .vntext-ask .box spinbutton { background: #111824; color: #e6edf7; border: 1px solid #3b485d; border-radius: 7px; box-shadow: none; }
 .vntext-ask .box spinbutton > text { background: none; color: #e6edf7; caret-color: #e6edf7; min-width: 40px; padding: 0 8px; }
@@ -198,7 +198,7 @@ window.vntext, window.vntext-pick, window.vntext-ask { background: none; }
 .vntext-ask .box spinbutton > button:hover { background: #3b4b64; }
 .vntext-ask .box spinbutton > button:active { background: #4b607d; }
 .vntext-ask .box spinbutton > button:disabled { opacity: 0.4; }
-.vntext-ask .box spinbutton:focus-within { border-color: #e0a458; outline: 2px solid #e0a458; outline-offset: -2px; }
+.vntext-ask .box spinbutton:focus-within { border-color: #38bdf8; outline: 2px solid #38bdf8; outline-offset: -2px; }
 .vntext-ask .box dropdown button { background: #252f40; }
 .vntext-ask .box flowboxchild { padding: 0; }
 ";
@@ -1371,7 +1371,7 @@ impl Overlay {
                 }
             }
             Err(Trouble::NoDictionary) => {
-                self.meaning.append(&said("gloss", "<span foreground='#e0a458'>Chưa có từ điển</span>\nTải một từ điển của Yomitan (file zip) rồi thêm vào tool."));
+                self.meaning.append(&said("gloss", "<span foreground='#fbbf24'>Chưa có từ điển</span>\nTải một từ điển của Yomitan (file zip) rồi thêm vào tool."));
                 let open = gtk4::Button::with_label("Mở tab Từ điển");
                 open.set_halign(gtk4::Align::Start);
                 open.set_focusable(false);
@@ -1382,7 +1382,7 @@ impl Overlay {
             Err(Trouble::Yomitan(e)) => {
                 eprintln!("\x1b[33mYomitan: {e}\x1b[0m");
                 let how = "Mở Firefox, vào Yomitan Settings, bật Advanced ở góc dưới trái, rồi bật General → Enable Yomitan API. Hoặc dùng từ điển nhập vào tool.";
-                self.meaning.append(&said("gloss", &format!("<span foreground='#e0a458'>Chưa hỏi được Yomitan</span>\n{how}")));
+                self.meaning.append(&said("gloss", &format!("<span foreground='#fbbf24'>Chưa hỏi được Yomitan</span>\n{how}")));
                 let open = gtk4::Button::with_label("Mở tab Từ điển");
                 open.set_halign(gtk4::Align::Start);
                 open.set_focusable(false);
@@ -1391,7 +1391,7 @@ impl Overlay {
                 self.meaning.append(&open);
             }
             Err(Trouble::Store(e)) => {
-                self.meaning.append(&said("gloss", &format!("<span foreground='#e0a458'>Chưa tra được trong kho từ điển</span>\n{}", yomitan::escape(&e))));
+                self.meaning.append(&said("gloss", &format!("<span foreground='#fbbf24'>Chưa tra được trong kho từ điển</span>\n{}", yomitan::escape(&e))));
             }
         }
         self.scrolled.vadjustment().set_value(0.0);
@@ -1775,7 +1775,7 @@ impl Overlay {
                 cr.rectangle(x0, y0, x1 - x0, y1 - y0);
                 let _ = cr.fill_preserve();
                 cr.set_operator(cairo::Operator::Over);
-                cr.set_source_rgb(0.88, 0.64, 0.35);
+                cr.set_source_rgb(0.22, 0.74, 0.97);
                 cr.set_line_width(2.0);
                 let _ = cr.stroke();
             }

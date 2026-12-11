@@ -61,8 +61,10 @@ pub fn explain(raw: &str) -> Explained {
         ("Chưa hỏi được Yomitan. Mở Firefox và bật Yomitan API, hoặc dùng từ điển nhập vào tool.", Some(Action::Dictionary))
     } else if has(&["no x11 window", "x11 window", "cannot reach the x server", "no window that can be pictured"]) {
         ("Không tìm thấy cửa sổ của game. Nếu cửa sổ đang thu nhỏ thì mở nó lên. Game chạy bằng Wayland driver của Wine chỉ được hỗ trợ trên KDE; ở desktop khác hãy tắt driver đó (Faugus: bỏ tuỳ chọn Wayland).", None)
+    } else if has(&["pr_set_dumpable", "non-dumpable", "--core-dumps"]) {
+        ("Tiến trình game tự khoá đọc bộ nhớ (non-dumpable). Với Ryujinx 1.4+, chạy lại kèm cờ --core-dumps; hoặc dùng OCR offline.", None)
     } else if has(&["permission denied", "os error 13", "not allowed here", "ptrace"]) {
-        ("Hệ thống chặn tool đọc bộ nhớ game. Mở cửa sổ chọn game: khung kiểm tra ở đầu có nút \"Cho phép\".", None)
+        ("Không đọc được bộ nhớ game. Mở \"Kiểm tra hệ thống\" trong cửa sổ chọn game để xem chi tiết hoặc bấm \"Cho phép\" (với Ryujinx 1.4+, cần chạy kèm --core-dumps).", None)
     } else if has(&["target process is gone", "no process matching"]) {
         ("Game đã đóng.", None)
     } else {
